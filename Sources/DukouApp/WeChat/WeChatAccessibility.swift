@@ -2004,6 +2004,7 @@ final class WeChatAccessibility {
             "snapshots": snapshots, "unsettled": unsettled ?? [:], "receiptReadRetries": receiptReadRetries,
             "locator": locator, "visualMilliseconds": visualMilliseconds, "lastNodeCount": lastNodeCount,
             "scanTruncated": scanTruncated, "controlFailure": controlFailure ?? [:],
+            "dukouVersion": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown",
             "wechatVersion": app.bundleURL.flatMap { Bundle(url: $0)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String } ?? "unknown"]
         let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Dukou/WeChat")
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -2060,9 +2061,12 @@ final class WeChatAccessibility {
             let directory = try nativeExport(ready: ready, shelfExtension: shelfExtension)
             start = .resume(selected.checkpoint, ordinal: selected.count)
             phase = "archive"
-            let exportedCount = try WeChatArchive.messageCount(directory: directory, cancellation: cancellation)
-            steps.append(["kind": "archive", "selected": selected.count,
-                          "messages": exportedCount ?? selected.count, "estimated": exportedCount == nil])
+            let archive = try WeChatArchive.messageCount(directory: directory, cancellation: cancellation)
+            let exportedCount = archive.count
+            var step: [String: Any] = ["kind": "archive", "selected": selected.count,
+                                       "messages": exportedCount ?? selected.count, "estimated": exportedCount == nil]
+            if let line = archive.unreadAt { step["unreadAt"] = line }
+            steps.append(step)
             directories.append(directory)
             batchMessageCounts.append(exportedCount ?? selected.count)
             // Selection controls navigation and when to stop. Parsed counts

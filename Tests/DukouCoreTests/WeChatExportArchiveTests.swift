@@ -333,6 +333,59 @@ final class WeChatExportArchiveTests: XCTestCase {
         XCTAssertNil(WeChatNativeArchive.span(of: [mergedURL]), "The combined TXT is not a native transcript")
     }
 
+    /// Issue #18: one message stood for both, and either ended a quick forward
+    /// at the batch it happened in.
+    func testAnExportTheReaderStopsAtIsToldApartFromAnEmptyOne() throws {
+        let text = Data("·甲\n2026年9月8日 11:25\n正文\n".utf8)
+        let whole = zip([("聊天记录.txt", text, 0o100600), ("file.bin", Data([1, 2, 3]), 0o100600)])
+        XCTAssertEqual(try WeChatNativeArchive.messageCount(whole), 1)
+
+        var corrupted = whole
+        corrupted[whole.count - 22 - 1] ^= 0xff // the last entry's name, in the directory
+        var elsewhere = whole // where a ZIP64 archive says its directory is
+        elsewhere.replaceSubrange(whole.count - 6..<whole.count - 2, with: [0xff, 0xff, 0xff, 0xff])
+        var bomb = whole // an attachment claiming two gigabytes
+        let size = try XCTUnwrap(bomb.lastRange(of: Data("file.bin".utf8))).lowerBound - 46 + 24
+        bomb.replaceSubrange(size..<size + 4, with: [0, 0, 0, 0x80])
+        let repeated = zip([("聊天记录.txt", text, 0o100600), ("同名.pdf", Data([1]), 0o100600), ("同名.pdf", Data([2]), 0o100600)])
+        for data in [corrupted, elsewhere, bomb, repeated] {
+            XCTAssertThrowsError(try WeChatNativeArchive.messageCount(data)) { error in
+                guard case WeChatReadError.unreadableArchive = error else { return XCTFail("\(error)") }
+            }
+        }
+        for data in [Data(whole.dropLast(8)), zip([("聊天记录.txt", Data(), 0o100600)])] {
+            XCTAssertThrowsError(try WeChatNativeArchive.messageCount(data)) { error in
+                XCTAssertEqual(error as? WeChatReadError, .invalidTranscript)
+            }
+        }
+    }
+
+    func testAnExportWithMoreThanAThousandFilesIsRead() throws {
+        let text = Data("·甲\n2026年9月8日 11:25\n正文\n\n·乙\n2026年9月8日 11:26\n正文\n".utf8)
+        let files = (1...1200).map { ("聊天记录内的图片、视频和文件/\($0).bin", Data([UInt8(truncatingIfNeeded: $0)])) }
+        let source = try batch([("聊天记录.txt", text)] + files)
+        XCTAssertEqual(try WeChatNativeArchive.messageCount(Data(contentsOf: source.items[0].url)), 2)
+        let merged = try WeChatExportArchive.merge([source], chat: "测试", fallbackCounts: [2], in: temporary.inbox)
+        let extracted = try unzip(XCTUnwrap(InboxReader(inbox: temporary.inbox).batch(at: merged)).items[0].url)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: extracted.appendingPathComponent("batches/0001/聊天记录内的图片、视频和文件").path).count, 1200)
+    }
+
+    func testAnUnreadableExportIsStillNamedAndOnlyRepackagingStops() throws {
+        let data = zip([("同名.pdf", Data([1]), 0o100600), ("同名.pdf", Data([2]), 0o100600)])
+        let source = try batch(data: data)
+        XCTAssertThrowsError(try WeChatExportArchive.prepare([source], chat: "测试", fallbackCounts: [100],
+                                                           mergeArchives: false, htmlPreview: true, in: temporary.inbox)) { error in
+            guard case WeChatReadError.unreadableArchive = error else { return XCTFail("\(error)") }
+            XCTAssertTrue(error.localizedDescription.contains("代码"), error.localizedDescription)
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: temporary.inbox.ready.path), [source.id.uuidString])
+        let directories = try WeChatExportArchive.prepare([source], chat: "测试", fallbackCounts: [100],
+                                                         mergeArchives: false, htmlPreview: false, in: temporary.inbox)
+        let item = try XCTUnwrap(InboxReader(inbox: temporary.inbox).batch(at: XCTUnwrap(directories.first))?.items.first)
+        XCTAssertTrue(item.displayName.hasPrefix("测试_") && item.displayName.hasSuffix("_100条.zip"), item.displayName)
+        XCTAssertEqual(try Data(contentsOf: item.url), data)
+    }
+
     private func batch(_ files: [(String, Data)]) throws -> ReadyBatch {
         try batch(data: zip(files.map { ($0.0, $0.1, 0o100600) }))
     }

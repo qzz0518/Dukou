@@ -215,6 +215,7 @@
 "打开设置" = "Open Settings";
 "无法准确选中这一批消息，已停止。请缩小范围后重试。" = "This batch could not be selected accurately. Try a smaller range.";
 "微信导出的文件为空或无法完整读取，文件已保留。" = "The WeChat export is empty or could not be read completely. The files were kept.";
+"渡口读不了微信导出的这个 ZIP（代码 %d），没有做合并、预览或整理。原始 ZIP 已保留在暂存架。" = "Dukou could not read this WeChat export (code %d), so nothing was merged, previewed or trimmed. The original ZIPs remain on the shelf.";
 "最近" = "Last";
 "最近 %d 天" = "Last %d days";
 "最近 %d 小时" = "Last %d hours";

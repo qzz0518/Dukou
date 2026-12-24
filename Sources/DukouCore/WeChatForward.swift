@@ -202,12 +202,17 @@ public struct WeChatForwardPreferences: Codable, Sendable {
     }
 }
 
-public enum WeChatReadError: Error, LocalizedError {
+public enum WeChatReadError: Error, LocalizedError, Equatable {
     case invalidTranscript, transcriptMismatch
+    /// The export is all there, and Dukou's own reader stopped at it. `line`
+    /// is where in `WeChatNativeArchive`; it is shown as the code, because a
+    /// screenshot of the message is usually all a report comes with.
+    case unreadableArchive(line: Int)
     public var errorDescription: String? {
         switch self {
         case .invalidTranscript: L10n.text("微信导出的文件为空或无法完整读取，文件已保留。")
         case .transcriptMismatch: L10n.text("未能继续定位微信消息，已收到的文件会保留在暂存架。")
+        case .unreadableArchive(let line): L10n.format("渡口读不了微信导出的这个 ZIP（代码 %d），没有做合并、预览或整理。原始 ZIP 已保留在暂存架。", line)
         }
     }
 }

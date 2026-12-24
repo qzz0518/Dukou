@@ -5,7 +5,15 @@ import zlib
 /// Reads the original ZIP in memory, without extracting paths or launching a
 /// helper. WeChat currently writes ordinary UTF-8, deflated ZIP entries. ZIP64,
 /// encryption and unknown compression methods fail closed.
+///
+/// Failing closed is this reader declining, not the export being bad, and the
+/// two are thrown apart. `invalidTranscript` is a file with nothing in it or
+/// cut short: no closing record at its end, no entries, or only empty ones.
+/// Everything else is `unreadableArchive`, carrying the line that refused, and
+/// callers that only pass the ZIP along must not stop for it.
 public enum WeChatNativeArchive {
+    private static func unreadable(_ line: Int = #line) -> WeChatReadError { .unreadableArchive(line: line) }
+
     public struct Transcript: Sendable {
         public let path: String
         public let body: String
@@ -18,8 +26,13 @@ public enum WeChatNativeArchive {
     /// and its original bytes remain available alongside the combined text.
     public static func transcript(_ data: Data, checkCancellation: () throws -> Void = {}) throws -> Transcript? {
         var candidates: [Transcript] = []
+        // What is held at once, however many TXT files a ZIP somebody sent in
+        // a chat claims to contain.
+        var budget = 67_108_864
         for entry in try directory(data) where entry.name.lowercased().hasSuffix(".txt") && entry.expanded <= 16_777_216 {
             try checkCancellation()
+            budget -= entry.expanded
+            guard budget >= 0 else { break }
             let body = try read(entry, from: data, collect: true, checkCancellation: checkCancellation)
             guard let text = String(data: body, encoding: .utf8) else { continue }
             candidates.append(Transcript(path: entry.name, body: text, records: try? WeChatTranscriptRecord.parse(text)))
@@ -60,13 +73,13 @@ public enum WeChatNativeArchive {
                   !path.contains("\\"), !path.contains(":"),
                   !path.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }),
                   entry.fileType == 0 || entry.fileType == (entry.name.hasSuffix("/") ? 0o040000 : 0o100000) else {
-                throw WeChatReadError.invalidTranscript
+                throw unreadable()
             }
             // Catch case/normalization aliases in parent directories too.
             for end in 1...parts.count {
                 let prefix = parts.prefix(end).joined(separator: "/")
                 let key = prefix.precomposedStringWithCanonicalMapping.lowercased()
-                if let prior = seen[key], !prior.utf8.elementsEqual(prefix.utf8) { throw WeChatReadError.invalidTranscript }
+                if let prior = seen[key], !prior.utf8.elementsEqual(prefix.utf8) { throw unreadable() }
                 seen[key] = prefix
             }
         }
@@ -74,12 +87,12 @@ public enum WeChatNativeArchive {
             try checkCancellation()
             let output = destination.appendingPathComponent(entry.name)
             if entry.name.hasSuffix("/") {
-                guard entry.expanded == 0 else { throw WeChatReadError.invalidTranscript }
+                guard entry.expanded == 0 else { throw unreadable() }
                 try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             } else {
                 try FileManager.default.createDirectory(at: output.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
                 let descriptor = output.withUnsafeFileSystemRepresentation { Darwin.open($0!, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600) }
-                guard descriptor >= 0 else { throw WeChatReadError.invalidTranscript }
+                guard descriptor >= 0 else { throw unreadable() }
                 let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
                 defer { try? file.close() }
                 _ = try read(entry, from: data, collect: false, checkCancellation: checkCancellation) { try file.write(contentsOf: $0) }
@@ -124,8 +137,8 @@ public enum WeChatNativeArchive {
         let offset: Int
         let fileType: Int
     }
-    private static func number(_ data: Data, _ offset: Int, _ bytes: Int) throws -> Int {
-        guard offset >= 0, offset <= data.count - bytes else { throw WeChatReadError.invalidTranscript }
+    private static func number(_ data: Data, _ offset: Int, _ bytes: Int, line: Int = #line) throws -> Int {
+        guard offset >= 0, offset <= data.count - bytes else { throw unreadable(line) }
         return (0..<bytes).reduce(0) { $0 | (Int(data[offset + $1]) << ($1 * 8)) }
     }
     private static func directory(_ data: Data) throws -> [Entry] {
@@ -133,44 +146,52 @@ public enum WeChatNativeArchive {
         let end = try stride(from: data.count - 22, through: max(0, data.count - 65_557), by: -1).first {
             try number(data, $0, 4) == 0x06054b50 && $0 + 22 + number(data, $0 + 20, 2) == data.count
         }
-        guard let end, try number(data, end + 4, 2) == 0, try number(data, end + 6, 2) == 0 else { throw WeChatReadError.invalidTranscript }
+        guard let end else { throw WeChatReadError.invalidTranscript }
         let count = try number(data, end + 10, 2)
+        guard count > 0 else { throw WeChatReadError.invalidTranscript }
         let size = try number(data, end + 12, 4)
         var cursor = try number(data, end + 16, 4)
         let start = cursor
-        guard (1...1000).contains(count), try number(data, end + 8, 2) == count, cursor + size == end else { throw WeChatReadError.invalidTranscript }
+        // A ZIP64 archive ends in the same record, with its real directory
+        // somewhere these fields cannot point: it stops here, unread.
+        guard try number(data, end + 4, 2) == 0, try number(data, end + 6, 2) == 0,
+              try number(data, end + 8, 2) == count, cursor + size == end else { throw unreadable() }
         var entries: [Entry] = [], seen = Set<String>(), total = 0
         for _ in 0..<count {
-            guard try number(data, cursor, 4) == 0x02014b50 else { throw WeChatReadError.invalidTranscript }
+            guard try number(data, cursor, 4) == 0x02014b50 else { throw unreadable() }
             let flags = try number(data, cursor + 8, 2), method = try number(data, cursor + 10, 2)
             let nameLength = try number(data, cursor + 28, 2), extra = try number(data, cursor + 30, 2), comment = try number(data, cursor + 32, 2)
             guard flags & 1 == 0, [0, 8].contains(method), try number(data, cursor + 34, 2) == 0,
-                  cursor + 46 + nameLength + extra + comment <= end else { throw WeChatReadError.invalidTranscript }
+                  cursor + 46 + nameLength + extra + comment <= end else { throw unreadable() }
             let rawName = data.subdata(in: cursor + 46..<cursor + 46 + nameLength)
-            guard let name = String(data: rawName, encoding: .utf8), !name.isEmpty, seen.insert(name).inserted else { throw WeChatReadError.invalidTranscript }
+            guard let name = String(data: rawName, encoding: .utf8), !name.isEmpty, seen.insert(name).inserted else { throw unreadable() }
             let entry = Entry(name: name, method: method, crc: UInt32(try number(data, cursor + 16, 4)),
                               compressed: try number(data, cursor + 20, 4), expanded: try number(data, cursor + 24, 4), offset: try number(data, cursor + 42, 4),
                               fileType: try (number(data, cursor + 38, 4) >> 16) & 0o170000)
             total += entry.expanded
-            guard total <= 1_073_741_824, entry.offset < start else { throw WeChatReadError.invalidTranscript }
+            // WeChat stores what it packs, so an export unpacks to about its
+            // own size, and a hundred messages with videos and files among
+            // them can weigh more than a gigabyte. Refused is only what
+            // unpacks to several times itself.
+            guard total <= max(1_073_741_824, 4 * data.count), entry.offset < start else { throw unreadable() }
             entries.append(entry)
             cursor += 46 + nameLength + extra + comment
         }
-        guard cursor == end else { throw WeChatReadError.invalidTranscript }
+        guard cursor == end else { throw unreadable() }
         return entries
     }
     private static func read(_ entry: Entry, from data: Data, collect: Bool, checkCancellation: () throws -> Void, write: ((Data) throws -> Void)? = nil) throws -> Data {
         guard !collect || entry.expanded <= 16_777_216,
               try number(data, entry.offset, 4) == 0x04034b50,
-              try number(data, entry.offset + 8, 2) == entry.method else { throw WeChatReadError.invalidTranscript }
+              try number(data, entry.offset + 8, 2) == entry.method else { throw unreadable() }
         let start = try entry.offset + 30 + number(data, entry.offset + 26, 2) + number(data, entry.offset + 28, 2)
-        guard start <= data.count, entry.compressed <= data.count - start else { throw WeChatReadError.invalidTranscript }
+        guard start <= data.count, entry.compressed <= data.count - start else { throw unreadable() }
         var result = Data(), crc = crc32(0, nil, 0), expanded = 0
         if collect { result.reserveCapacity(entry.expanded) }
         try data.withUnsafeBytes { (input: UnsafeRawBufferPointer) in
             let source = input.bindMemory(to: Bytef.self).baseAddress!.advanced(by: start)
             if entry.method == 0 {
-                guard entry.expanded == entry.compressed else { throw WeChatReadError.invalidTranscript }
+                guard entry.expanded == entry.compressed else { throw unreadable() }
                 for offset in stride(from: 0, to: entry.compressed, by: 65_536) {
                     try checkCancellation()
                     let count = min(65_536, entry.compressed - offset)
@@ -181,7 +202,7 @@ public enum WeChatNativeArchive {
                 expanded = entry.compressed
             } else {
                 var stream = z_stream()
-                guard inflateInit2_(&stream, -MAX_WBITS, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else { throw WeChatReadError.invalidTranscript }
+                guard inflateInit2_(&stream, -MAX_WBITS, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else { throw unreadable() }
                 defer { inflateEnd(&stream) }
                 stream.next_in = UnsafeMutablePointer(mutating: source)
                 stream.avail_in = uInt(entry.compressed)
@@ -201,12 +222,12 @@ public enum WeChatNativeArchive {
                     }
                     expanded += produced
                     guard expanded <= entry.expanded, status == Z_OK || status == Z_STREAM_END,
-                          produced > 0 || status == Z_STREAM_END else { throw WeChatReadError.invalidTranscript }
+                          produced > 0 || status == Z_STREAM_END else { throw unreadable() }
                 } while status != Z_STREAM_END
-                guard stream.avail_in == 0 else { throw WeChatReadError.invalidTranscript }
+                guard stream.avail_in == 0 else { throw unreadable() }
             }
         }
-        guard expanded == entry.expanded, UInt32(crc) == entry.crc else { throw WeChatReadError.invalidTranscript }
+        guard expanded == entry.expanded, UInt32(crc) == entry.crc else { throw unreadable() }
         return result
     }
 }
