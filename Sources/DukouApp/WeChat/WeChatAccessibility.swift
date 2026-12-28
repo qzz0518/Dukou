@@ -417,6 +417,39 @@ final class WeChatAccessibility {
         }
     }
 
+    /// Waits until the message list is what an event at `point` would reach.
+    ///
+    /// After a share, WeChat's sheet is gone from the AX tree while its window
+    /// still covers the list: the rows read as settled, and a hit test there
+    /// answers with the bare window. Measured on 4.2.2, three wheel gestures
+    /// went into that cover, the list did not move, and the next batch was
+    /// given up as impossible to select. The same gesture works as soon as the
+    /// hit test reaches the list, so that is what is waited for.
+    ///
+    /// A list that is never reached is tried anyway: a build whose hit test
+    /// cannot see it must behave as before, and the callers check the outcome.
+    private func awaitList(at point: CGPoint) throws {
+        let started = clock()
+        func covered() -> Bool {
+            guard let hit = hitTest(point), hit.pid == app.processIdentifier else { return false }
+            var current: AXUIElement? = hit.element
+            for _ in 0..<8 {
+                guard let element = current else { break }
+                if wcAttribute(element, "AXIdentifier") as? String == "chat_message_list" { return false }
+                current = parent(of: element)
+            }
+            return true
+        }
+        guard covered() else { return }
+        var cleared = false
+        while !cleared, clock() - started < 5 {
+            try pause(0.02)
+            try frontmost()
+            cleared = !covered()
+        }
+        steps.append(["kind": "list-covered", "phase": phase, "cleared": cleared, "seconds": clock() - started])
+    }
+
     private func click(_ point: CGPoint, right: Bool = false, modifiers: CGEventFlags = []) throws {
         try frontmost()
         try makeReachable(point)
@@ -559,6 +592,7 @@ final class WeChatAccessibility {
         // caller already spent looking at the result of the last one.
         let remaining = settle - (clock() - lastGestureEnded)
         if remaining > 0 { try pause(remaining) }
+        try awaitList(at: point)
         // The wheel is already over this list unless something else moved it.
         if lastHover != point {
             CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
@@ -613,12 +647,32 @@ final class WeChatAccessibility {
 
     /// Where a row in focus stands in the list as it is right now. The list is
     /// read afresh each time: a rebuild leaves nothing of an earlier copy.
-    private func focusReading(_ node: WCNode) -> WeChatFocusReading {
-        let children = settledList.flatMap { wcAttribute($0, "AXChildren") as? [AXUIElement] } ?? []
-        let index = children.firstIndex { CFEqual($0, node.element) }
-        let below = index.map { children[($0 + 1)...].prefix(3).map(WCNode.init) } ?? []
-        return WeChatFocusReading(index: index, count: children.count, text: node.strings.first ?? "",
-                                  below: below.prefix { $0.id != "virtual_cell" && $0.readError == .success }.map { $0.strings.first ?? "" })
+    ///
+    /// `near` is where it is expected. The rows around it are asked for first,
+    /// and all of them only when it is not there: the list grows by every page
+    /// a run goes back, and copying a thousand rows for each key doubled the
+    /// time a batch took.
+    private func focusReading(_ node: WCNode, near: Int? = nil) -> WeChatFocusReading {
+        guard let list = settledList else { return WeChatFocusReading(index: nil, count: 0, text: node.strings.first ?? "", below: []) }
+        func reading(_ rows: [AXUIElement], from start: Int, count: Int) -> WeChatFocusReading? {
+            guard let offset = rows.firstIndex(where: { CFEqual($0, node.element) }) else { return nil }
+            let below = rows[(offset + 1)...].prefix(3).map(WCNode.init)
+            return WeChatFocusReading(index: start + offset, count: count, text: node.strings.first ?? "",
+                                      below: below.prefix { $0.id != "virtual_cell" && $0.readError == .success }.map { $0.strings.first ?? "" })
+        }
+        if let near {
+            var count: CFIndex = 0, window: CFArray?
+            let start = max(0, near - 2)
+            // Eight rows: two above the expected one, and the three below
+            // whichever of the next few it turns out to be.
+            if AXUIElementGetAttributeValueCount(list, "AXChildren" as CFString, &count) == .success, count > start,
+               AXUIElementCopyAttributeValues(list, "AXChildren" as CFString, start, 8, &window) == .success,
+               let rows = window as? [AXUIElement],
+               let found = reading(rows, from: start, count: count), found.index.map({ $0 <= near + 2 }) == true { return found }
+        }
+        let children = wcAttribute(list, "AXChildren") as? [AXUIElement] ?? []
+        return reading(children, from: 0, count: children.count)
+            ?? WeChatFocusReading(index: nil, count: children.count, text: node.strings.first ?? "", below: [])
     }
 
     /// `anywhereInList` also takes focus on what a row holds: outside
@@ -903,6 +957,7 @@ final class WeChatAccessibility {
         let inset = min(85, node.rect.width / 2)
         let left = attempt.isMultiple(of: 2)
         let point = CGPoint(x: left ? node.rect.minX + inset : node.rect.maxX - inset, y: y)
+        try awaitList(at: point)
         try click(point, right: true)
         // Later attempts wait longer. A WeChat holding a couple of thousand
         // loaded rows can be slow to put a menu up, and a menu that turns up
@@ -1547,13 +1602,13 @@ final class WeChatAccessibility {
                 try frontmost()
                 if let next = focusedNode(), next.id != "virtual_cell", !next.rect.isEmpty,
                    !CFEqual(previous.element, next.element) || previous.strings != next.strings,
-                   walk.accept(focusReading(next)) {
+                   walk.accept(focusReading(next, near: walk.current.index)) {
                     moved = next; break
                 }
                 try pause(0.001)
             } while clock() < changedDeadline
             guard let next = moved else {
-                let seen = focusedNode().map(focusReading)
+                let seen = focusedNode().map { focusReading($0) }
                 steps.append(["kind": "keyboard-stalled", "messages": count, "keys": keys,
                               "index": walk.current.index ?? -1, "children": walk.current.count,
                               "seenIndex": seen?.index ?? -1, "seenChildren": seen?.count ?? -1, "sameText": seen?.text == walk.current.text])
