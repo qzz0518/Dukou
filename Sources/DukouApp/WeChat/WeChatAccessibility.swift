@@ -1670,6 +1670,12 @@ final class WeChatAccessibility {
             try pause(0.01)
         }
         guard var current = focusedNode() else { throw WeChatAutomationError.focusChanged }
+        // The keyboard row stops on the sender's avatar between two messages.
+        // An avatar is no child of the list, so it is passed by; the rows are
+        // held to the same proof as in `keyboardRange`. Here a row counted
+        // twice would not fail: the run would carry on from the wrong message
+        // and leave a gap no one is told about.
+        var walk = WeChatFocusWalk(from: focusReading(current)), onAvatar = false
         var search = WeChatResumeSearch(window: earlier.newest)
         var ordinal = -1, keys = 0
         func count(_ node: WCNode) {
@@ -1703,14 +1709,20 @@ final class WeChatAccessibility {
             var moved: WCNode?
             repeat {
                 try frontmost()
-                if let next = focusedNode(), next.id != "virtual_cell", !next.rect.isEmpty,
-                   !CFEqual(current.element, next.element) || current.strings != next.strings { moved = next; break }
+                if let next = focusedNode(), next.id != "virtual_cell", !next.rect.isEmpty {
+                    if next.id == "avatar" {
+                        if !onAvatar { moved = next; break }
+                    } else if !CFEqual(current.element, next.element) || current.strings != next.strings,
+                              walk.accept(focusReading(next, near: walk.current.index)) { moved = next; break }
+                }
                 try pause(0.001)
             } while clock() < changed
             // Up does not fetch history the way Home does: this is the top of
             // what WeChat has loaded.
             guard let next = moved else { report("stalled"); throw WeChatAutomationError.historyIncomplete }
             guard parent(of: next.element).map({ CFEqual($0, list) }) == true else { throw WeChatAutomationError.focusChanged }
+            onAvatar = next.id == "avatar"
+            if onAvatar { continue }
             count(next)
             current = next
         }
