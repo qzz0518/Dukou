@@ -46,6 +46,13 @@ public enum WeChatLabel: Sendable {
         ["功能使用须知", "功能使用須知", "FeatureUsageGuidelines"].contains(compact(text))
     }
 
+    /// The one sentence of the sheet WeChat puts up, once, after the terms:
+    /// the chat will go over as a ZIP. It asks nothing and has one button.
+    public static func isZipNotice(_ text: String) -> Bool {
+        ["转发到其他应用时，聊天记录将会被打包成压缩文件进行发送。", "轉發到其他應用程式時，聊天記錄將會被打包成壓縮檔案進行傳送。",
+         "When forwarded to another app, chat history will be sent as a zip file."].map(compact).contains(compact(text))
+    }
+
     public static func compact(_ text: String) -> String {
         text.filter { !$0.isWhitespace }.replacingOccurrences(of: "…", with: "...")
     }

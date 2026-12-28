@@ -8,7 +8,7 @@ import Vision
 enum WeChatAutomationError: Error, LocalizedError {
     case notRunning, interfaceHidden, wrongChat, busyChat, focusChanged, historyIncomplete, noMessages
     case selection, loading, unreadable, screenRecording, unsupportedLayout, missingShare, ambiguousReceipt, receiptTimeout, invalidArchive, timeRangeUnavailable
-    case noSelectionMenu, notificationInTheWay, resumeLost, historyUnconfirmed
+    case noSelectionMenu, notificationInTheWay, resumeLost, historyUnconfirmed, termsNotAccepted
     case control(String)
 
     var errorDescription: String? {
@@ -34,6 +34,7 @@ enum WeChatAutomationError: Error, LocalizedError {
         case .noSelectionMenu: L10n.text("右键这一批的起点消息和它相邻的消息，微信都没有弹出“多选”，已停止。请把 ~/Library/Logs/Dukou/WeChat/latest.json 附到 GitHub 反馈中。")
         case .notificationInTheWay: L10n.text("一条系统通知挡住了微信，已停止。请关掉通知后重试。")
         case .resumeLost: L10n.text("没能找回上次中断的位置，可能这期间聊天记录有变动。请从头重新导出，之前已导出的文件仍保留在暂存架。")
+        case .termsNotAccepted: L10n.text("微信的《功能使用须知》没有被接受，所以没有导出任何内容。需要导出时请重新执行，并在微信里选择“确定”。")
         case .control(let label): L10n.format("微信没有显示“%@”。请回到普通聊天窗口后重试。", label)
         }
     }
@@ -2095,6 +2096,14 @@ final class WeChatAccessibility {
         return ok.count == 1 ? ok.first : nil
     }
 
+    /// The only button of the ZIP notice; nil if it ever has a choice to make.
+    private func zipNoticeButton(in nodes: [WCNode]) -> WCNode? {
+        guard let notice = nodes.first(where: { $0.role == "AXStaticText" && $0.strings.contains(where: WeChatLabel.isZipNotice) }),
+              let sheet = nodes.first(where: { $0.role == "AXSheet" && $0.rect.contains(notice.rect) }) else { return nil }
+        let buttons = nodes.filter { $0.role == "AXButton" && $0.enabled && sheet.rect.contains($0.rect) }
+        return buttons.count == 1 ? buttons.first : nil
+    }
+
     private func hasUsageNotice(_ nodes: [WCNode]) -> Bool {
         nodes.contains { notice in
             notice.role == "AXStaticText" && notice.strings.contains(where: WeChatLabel.isUsageNotice) &&
@@ -2156,7 +2165,7 @@ final class WeChatAccessibility {
         }
         // Never retry a possibly successful click. Verify the next UI state.
         try press(try waitShareEntry())
-        var confirmed = false, lastLook = 0.0
+        var confirmed = false, lastLook = 0.0, askedTerms = false
         var receiptDeadline = clock() + 45
         repeat {
             // Looked for every quarter second rather than every turn: this loop
@@ -2168,11 +2177,18 @@ final class WeChatAccessibility {
                 if hasUsageNotice(nodes) {
                     // Accepting terms is the user's to do. Nothing goes on
                     // behind the notice, so reading it costs no waiting time.
+                    askedTerms = true
                     steps.append(["kind": "usage-notice"])
                     progress(L10n.text("微信弹出了《功能使用须知》，请阅读后自行选择，Dukou 会等你。"))
                     while hasUsageNotice(nodes) { try pause(0.2); nodes = try scan() }
                     progress(L10n.text("正在等待微信导出…"))
                     receiptDeadline = clock() + 45
+                }
+                if let button = zipNoticeButton(in: nodes) {
+                    try click(CGPoint(x: button.rect.midX, y: button.rect.midY))
+                    steps.append(["kind": "zip-notice"])
+                    // The same sheet is not clicked twice while it closes.
+                    while zipNoticeButton(in: nodes) != nil, clock() < receiptDeadline { try pause(0.05); nodes = try scan() }
                 }
                 if let ok = leaveConfirmation(in: nodes) {
                     try click(CGPoint(x: ok.rect.midX, y: ok.rect.midY))
@@ -2195,6 +2211,12 @@ final class WeChatAccessibility {
             }
             try pause(0.02)
         } while clock() < receiptDeadline
+        // Declining the terms brings the forward sheet back, and nothing after
+        // it. Only read here: whether that sheet also shows for a moment after
+        // accepting is not known, and a run must not be ended on a guess.
+        if askedTerms, !confirmed, try scan().contains(where: { $0.id == "cancel_btn" }) {
+            throw WeChatAutomationError.termsNotAccepted
+        }
         throw WeChatAutomationError.receiptTimeout
     }
 

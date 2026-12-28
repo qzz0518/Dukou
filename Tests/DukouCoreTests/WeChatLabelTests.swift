@@ -37,4 +37,16 @@ final class WeChatLabelTests: XCTestCase {
         XCTAssertFalse(WeChatLabel.isUsageNotice("《功能使用须知》"))
         XCTAssertFalse(WeChatLabel.isUsageNotice("即将离开微信，打开其他应用"))
     }
+
+    /// Told apart from the terms: this one only informs, and Dukou closes it.
+    func testTheZipNoticeIsNotTheUsageNotice() {
+        for text in ["转发到其他应用时，聊天记录将会被打包成压缩文件进行发送。", "轉發到其他應用程式時，聊天記錄將會被打包成壓縮檔案進行傳送。",
+                     "When forwarded to another app, chat history will be sent as a zip file."] {
+            XCTAssertTrue(WeChatLabel.isZipNotice(text), text)
+            XCTAssertFalse(WeChatLabel.isUsageNotice(text), text)
+            XCTAssertFalse(WeChatLabel.isLeavingPrompt(text), text)
+        }
+        // The row on the forward sheet starts the same way.
+        for text in ["转发到其他应用", "其他应用", "功能使用须知", "Another app"] { XCTAssertFalse(WeChatLabel.isZipNotice(text), text) }
+    }
 }
