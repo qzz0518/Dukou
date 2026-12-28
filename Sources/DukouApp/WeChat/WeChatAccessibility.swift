@@ -452,9 +452,15 @@ final class WeChatAccessibility {
         try click(CGPoint(x: node.rect.midX, y: node.rect.midY))
     }
     private func control(_ label: String, in nodes: [WCNode]) -> WCNode? {
+        control(in: nodes) { $0 == label || $0 == label + "…" || $0 == label + "..." }
+    }
+    private func control(_ label: WeChatLabel, in nodes: [WCNode]) -> WCNode? {
+        control(in: nodes, matching: label.matches)
+    }
+    private func control(in nodes: [WCNode], matching: (String) -> Bool) -> WCNode? {
         nodes.first { node in
             ["AXButton", "AXMenuItem", "AXStaticText"].contains(node.role) && node.enabled && !node.rect.isEmpty &&
-            node.strings.contains { $0 == label || $0 == label + "…" || $0 == label + "..." }
+            node.strings.contains(where: matching)
         }
     }
 
@@ -471,16 +477,15 @@ final class WeChatAccessibility {
     /// It must also be the only such thing in the tree. Labels like 取消 repeat
     /// across a sheet and its parent window, and pressing the wrong one is
     /// worse than reporting that this could not be found.
-    private func looseControl(_ label: String, in nodes: [WCNode]) -> WCNode? {
-        let wanted = label.filter { !$0.isWhitespace }
+    private func looseControl(_ label: WeChatLabel, in nodes: [WCNode]) -> WCNode? {
         let matches = nodes.filter { node in
             node.enabled && !node.rect.isEmpty && node.role != "AXWindow" &&
-            node.strings.contains { $0.filter { !$0.isWhitespace } == wanted }
+            node.strings.contains(where: label.matches)
         }
         return matches.count == 1 ? matches.first : nil
     }
 
-    private func waitControl(_ label: String, timeout: Double = 2, settled: Bool = false) throws -> WCNode {
+    private func waitControl(_ label: WeChatLabel, timeout: Double = 2, settled: Bool = false) throws -> WCNode {
         let deadline = clock() + timeout
         var relaxed: WCNode?
         var previous: WCNode?
@@ -509,8 +514,8 @@ final class WeChatAccessibility {
             locator = locator.isEmpty ? "loose-control" : locator + "+loose-control"
             return relaxed
         }
-        recordControlFailure(label)
-        throw WeChatAutomationError.control(label)
+        recordControlFailure(label.texts[0])
+        throw WeChatAutomationError.control(label.texts[0])
     }
 
     /// What was on screen when a control could not be found.
@@ -605,6 +610,16 @@ final class WeChatAccessibility {
         return node.readError == .success ? node : nil
     }
 
+    /// Where a row in focus stands in the list as it is right now. The list is
+    /// read afresh each time: a rebuild leaves nothing of an earlier copy.
+    private func focusReading(_ node: WCNode) -> WeChatFocusReading {
+        let children = settledList.flatMap { wcAttribute($0, "AXChildren") as? [AXUIElement] } ?? []
+        let index = children.firstIndex { CFEqual($0, node.element) }
+        let below = index.map { children[($0 + 1)...].prefix(3).map(WCNode.init) } ?? []
+        return WeChatFocusReading(index: index, count: children.count, text: node.strings.first ?? "",
+                                  below: below.prefix { $0.id != "virtual_cell" && $0.readError == .success }.map { $0.strings.first ?? "" })
+    }
+
     /// `anywhereInList` also takes focus on what a row holds: outside
     /// multi-select the sender's avatar has the keyboard row on its way up.
     /// Qt names the list as its parent without listing it among the children.
@@ -661,7 +676,7 @@ final class WeChatAccessibility {
         // off to fix a name that was never the problem.
         guard !interfaceIsHidden else { throw WeChatAutomationError.interfaceHidden }
         let nodes = try scan()
-        guard !nodes.contains(where: { $0.id == "chat_log_message_list" || $0.id == "cancel_btn" }), control("合并转发", in: nodes) == nil else { throw WeChatAutomationError.busyChat }
+        guard !nodes.contains(where: { $0.id == "chat_log_message_list" || $0.id == "cancel_btn" }), control(.combineAndForward, in: nodes) == nil else { throw WeChatAutomationError.busyChat }
         if chatMatches(nodes) { return }
         let candidates = nodes.filter { node in
             guard node.id.hasPrefix("session_item_"), !node.rect.isEmpty else { return false }
@@ -847,7 +862,7 @@ final class WeChatAccessibility {
                 // must have settled before the synthetic click is posted.
                 ownsSelection = true
                 try press(multi)
-                _ = try waitControl("合并转发", timeout: attempt == 3 ? 2 : 0.5)
+                _ = try waitControl(.combineAndForward, timeout: attempt == 3 ? 2 : 0.5)
                 let selectedPage = try stablePage()
                 let selected = selectedPage.rows.filter(\.selected)
                 guard selected.count == 1, let first = selected.first, sameMessage(normal: node, selecting: first) else {
@@ -891,11 +906,11 @@ final class WeChatAccessibility {
         // Later attempts wait longer. A WeChat holding a couple of thousand
         // loaded rows can be slow to put a menu up, and a menu that turns up
         // after the wait gave up is dismissed, unseen, by the next right click.
-        do { return try waitControl("多选", timeout: [0.5, 0.8, 1.2, 1.6][min(attempt, 3)], settled: true) }
+        do { return try waitControl(.selectMessages, timeout: [0.5, 0.8, 1.2, 1.6][min(attempt, 3)], settled: true) }
         catch WeChatAutomationError.control {}
         var nodes = try scan()
-        if control("多选", in: nodes) != nil {
-            do { return try waitControl("多选", timeout: 0.3, settled: true) }
+        if control(.selectMessages, in: nodes) != nil {
+            do { return try waitControl(.selectMessages, timeout: 0.3, settled: true) }
             catch WeChatAutomationError.control { nodes = try scan() }
         }
         let menu = openMenuItems(in: nodes, near: point)
@@ -1017,7 +1032,7 @@ final class WeChatAccessibility {
                 }
                 ownsSelection = true
                 try press(multi)
-                _ = try waitControl("合并转发", timeout: 2)
+                _ = try waitControl(.combineAndForward, timeout: 2)
                 // The neighbour is the one checked; the anchor is next to it.
                 var selecting = try stablePage()
                 let checked = selecting.rows.indices.filter { selecting.rows[$0].selected }
@@ -1137,8 +1152,7 @@ final class WeChatAccessibility {
     private func rangeControl() throws -> WCNode? {
         try scan().first { node in
             node.enabled && !node.rect.isEmpty && ["AXStaticText", "AXButton"].contains(node.role) && node.strings.contains {
-                let compact = $0.filter { !$0.isWhitespace }
-                return compact == "选择到这里" || compact == "最多选择100条"
+                WeChatLabel.selectToHere.matches($0) || WeChatLabel.selectionLimit.matches($0)
             }
         }
     }
@@ -1481,7 +1495,8 @@ final class WeChatAccessibility {
         guard first.selected, first.id == "chat_bubble_item_view", first.role == "AXCheckBox" else { return nil }
         phase = "keyboard-range"
         var previous = first
-        var count = 1
+        var walk = WeChatFocusWalk(from: focusReading(first))
+        var count = 1, rebuilds = 0
         let deadline = clock() + 35
         var keys = 0
         // Only the first materialised bubble after the known separators can
@@ -1510,19 +1525,37 @@ final class WeChatAccessibility {
         var batch = try endpoint(first, in: start.list.children)
         while batch == nil {
             guard clock() < deadline, keys < 600 else { throw WeChatAutomationError.selection }
+            if walk.isAtTopOfPage {
+                // At the very first message no page comes; the key below then
+                // finds that out the way it always did.
+                let fetched = min(deadline, clock() + 10)
+                while clock() < fetched {
+                    try frontmost()
+                    if let same = focusedNode(), walk.rebind(focusReading(same)) { previous = same; rebuilds += 1; break }
+                    try pause(0.002)
+                }
+            }
             try navigationKey(126)
             keys += 1
-            let changedDeadline = min(deadline, clock() + 2)
+            // Awaits the step itself, see `WeChatFocusWalk`. The deadline only
+            // bounds how long a page of history may take to come off the disk.
+            let changedDeadline = min(deadline, clock() + 10)
+            let countBefore = walk.current.count
             var moved: WCNode?
             repeat {
                 try frontmost()
                 if let next = focusedNode(), next.id != "virtual_cell", !next.rect.isEmpty,
-                   !CFEqual(previous.element, next.element) || previous.strings != next.strings {
+                   !CFEqual(previous.element, next.element) || previous.strings != next.strings,
+                   walk.accept(focusReading(next)) {
                     moved = next; break
                 }
                 try pause(0.001)
             } while clock() < changedDeadline
             guard let next = moved else {
+                let seen = focusedNode().map(focusReading)
+                steps.append(["kind": "keyboard-stalled", "messages": count, "keys": keys,
+                              "index": walk.current.index ?? -1, "children": walk.current.count,
+                              "seenIndex": seen?.index ?? -1, "seenChildren": seen?.count ?? -1, "sameText": seen?.text == walk.current.text])
                 // AX focus support does not imply Up support. Only a first
                 // key that left the entire anchor viewport unchanged can
                 // fall back; partial traversal must not silently restart.
@@ -1532,9 +1565,8 @@ final class WeChatAccessibility {
                 }
                 throw WeChatAutomationError.historyIncomplete
             }
-            guard let list = settledList,
-                  let children = wcAttribute(list, "AXChildren") as? [AXUIElement],
-                  children.contains(where: { CFEqual($0, next.element) }) else { throw WeChatAutomationError.focusChanged }
+            let children = oldest == nil ? [] : settledList.flatMap { wcAttribute($0, "AXChildren") as? [AXUIElement] } ?? []
+            if walk.current.count > countBefore { rebuilds += 1 }
             if next.id == "chat_bubble_item_view" {
                 guard next.role == "AXCheckBox", !next.selected else { throw WeChatAutomationError.selection }
                 count += 1
@@ -1547,7 +1579,7 @@ final class WeChatAccessibility {
         let page = try stablePage()
         phase = "keyboard-arrived"
         observe("keyboard-arrived", page)
-        steps.append(["kind": "keyboard", "messages": count, "keys": keys,
+        steps.append(["kind": "keyboard", "messages": count, "keys": keys, "rebuilds": rebuilds,
                       "focusIndex": page.rows.firstIndex(where: { CFEqual($0.element, previous.element) }) ?? -1,
                       "labelMatch": page.rows.contains(where: { $0.strings == previous.strings }),
                       "focusedY": previous.rect.minY, "focusedHeight": previous.rect.height])
@@ -1751,7 +1783,7 @@ final class WeChatAccessibility {
         var reachFactor = 1.0, overshoots = 0, healthySteps = 0
         var budget = NavigationBudget(deadline: clock() + 35, maximumSteps: 120)
         func capped(_ button: WCNode?) -> Bool {
-            button?.strings.contains { $0.filter { !$0.isWhitespace } == "最多选择100条" } == true
+            button?.strings.contains(where: WeChatLabel.selectionLimit.matches) == true
         }
         while true {
             try budget.observe(page)
@@ -1817,7 +1849,7 @@ final class WeChatAccessibility {
                             if capped(try rangeControl()) { observe("range-cap", page); throw WeChatAutomationError.selection }
                             continue
                         }
-                    } else if button.strings.contains("选择到这里") {
+                    } else if button.strings.contains(where: WeChatLabel.selectToHere.matches) {
                         observe("before-range", page)
                         try press(button)
                         rangeClicks += 1
@@ -1910,10 +1942,6 @@ final class WeChatAccessibility {
         throw WeChatAutomationError.unsupportedLayout
     }
 
-    /// What WeChat calls the row that hands a forward to another app: 转发到其他应用
-    /// up to 4.1.13, 其他应用 from 4.1.15.
-    private static let externalShareLabels = ["其他应用", "转发到其他应用"]
-
     /// Where 其他应用 is, from the shape of the list it lives in.
     ///
     /// The row sits in the recipient list, below whatever promotions WeChat is
@@ -1997,15 +2025,15 @@ final class WeChatAccessibility {
         guard process.terminationStatus == 0 else { throw WeChatAutomationError.unsupportedLayout }
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
-        // Fixed Chinese labels. Latin script and the language model that
+        // Fixed labels. Latin script and the language model that
         // second-guesses words are both work for a phrase that is either there
         // exactly or is not the one being looked for.
-        request.recognitionLanguages = ["zh-Hans"]
+        request.recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US"]
         request.usesLanguageCorrection = false
-        request.customWords = Self.externalShareLabels
+        request.customWords = WeChatLabel.otherApps.texts
         try VNImageRequestHandler(url: url).perform([request])
         let matches = (request.results ?? []).filter { observation in
-            observation.topCandidates(3).contains { Self.externalShareLabels.contains($0.string.filter { !$0.isWhitespace }) }
+            observation.topCandidates(3).contains { WeChatLabel.otherApps.matches($0.string) }
         }
         guard matches.count == 1, let match = matches.first,
               try recipientSheet().0.rect == sheet.rect else { throw WeChatAutomationError.unsupportedLayout }
@@ -2038,8 +2066,8 @@ final class WeChatAccessibility {
                 // The loose match only once the strict one has had the two
                 // seconds `waitControl` always gave it: that one has been
                 // verified against this UI.
-                var more = control("选择电脑中的应用", in: nodes)
-                if more == nil, clock() - started >= 2, let relaxed = looseControl("选择电脑中的应用", in: nodes) {
+                var more = control(.chooseApp, in: nodes)
+                if more == nil, clock() - started >= 2, let relaxed = looseControl(.chooseApp, in: nodes) {
                     locator = locator.isEmpty ? "loose-control" : locator + "+loose-control"
                     more = relaxed
                 }
@@ -2061,9 +2089,9 @@ final class WeChatAccessibility {
     /// receipt wait runs out. AXPress on its buttons reports success and changes
     /// nothing, so it is clicked where it is drawn.
     private func leaveConfirmation(in nodes: [WCNode]) -> WCNode? {
-        guard let prompt = nodes.first(where: { $0.role == "AXStaticText" && $0.strings.contains { $0.hasPrefix("即将离开微信") } }),
+        guard let prompt = nodes.first(where: { $0.role == "AXStaticText" && $0.strings.contains(where: WeChatLabel.isLeavingPrompt) }),
               let sheet = nodes.first(where: { $0.role == "AXSheet" && $0.rect.contains(prompt.rect) }) else { return nil }
-        let ok = nodes.filter { $0.role == "AXButton" && $0.enabled && sheet.rect.contains($0.rect) && $0.strings.contains("确定") }
+        let ok = nodes.filter { $0.role == "AXButton" && $0.enabled && sheet.rect.contains($0.rect) && $0.strings.contains(where: WeChatLabel.confirm.matches) }
         return ok.count == 1 ? ok.first : nil
     }
 
@@ -2101,12 +2129,11 @@ final class WeChatAccessibility {
         // click. Only a definite off stops here: a pkd too slow to answer is no
         // reason to refuse a forward that would have worked.
         guard ShareEntryProbe.probe("dev.dukou.Dukou.Share") != .disabled else { throw WeChatAutomationError.missingShare }
-        try press(try waitControl("合并转发"))
-        _ = try waitControl("取消")
-        let sheetNodes = try scan()
+        try press(try waitControl(.combineAndForward))
+        let sheetNodes = try forwardSheet()
         // Worth asking twice before falling back to geometry: whatever the row
         // is dressed as, being able to press it directly beats aiming at it.
-        if let external = Self.externalShareLabels.compactMap({ control($0, in: sheetNodes) ?? looseControl($0, in: sheetNodes) }).first {
+        if let external = control(.otherApps, in: sheetNodes) ?? looseControl(.otherApps, in: sheetNodes) {
             locator = "accessibility"
             try press(external)
         } else if let row = externalShareRow(in: sheetNodes) {
@@ -2154,13 +2181,28 @@ final class WeChatAccessibility {
         throw WeChatAutomationError.receiptTimeout
     }
 
+    /// The tree once the forward sheet is in it. Known by the sheet's own
+    /// button and not by the word on it: in English, multi-select has a
+    /// 「Cancel」 of its own, up before the sheet is.
+    private func forwardSheet() throws -> [WCNode] {
+        let deadline = clock() + 5
+        repeat {
+            try frontmost()
+            let nodes = try scan()
+            if nodes.contains(where: { $0.id == "cancel_btn" && !$0.rect.isEmpty }) { return nodes }
+            try pause(0.02)
+        } while clock() < deadline
+        recordControlFailure("forward-sheet")
+        throw WeChatAutomationError.unsupportedLayout
+    }
+
     private func restoreSelection() throws {
         try verifyChat()
         if let cancel = try scan().first(where: { $0.id == "cancel_btn" }) { try press(cancel) }
-        if let cancel = control("取消多选", in: try scan()) { try press(cancel) }
+        if let cancel = control(.cancelSelection, in: try scan()) { try press(cancel) }
         let deadline = clock() + 2
-        while control("合并转发", in: try scan()) != nil && clock() < deadline { try pause(0.05) }
-        guard control("合并转发", in: try scan()) == nil else { throw WeChatAutomationError.selection }
+        while control(.combineAndForward, in: try scan()) != nil && clock() < deadline { try pause(0.05) }
+        guard control(.combineAndForward, in: try scan()) == nil else { throw WeChatAutomationError.selection }
         ownsSelection = false
     }
 
