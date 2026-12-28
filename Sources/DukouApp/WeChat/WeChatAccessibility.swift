@@ -1535,6 +1535,34 @@ final class WeChatAccessibility {
                       "selected": first.selected,
                       "focusIndex": start.list.children.firstIndex(where: { CFEqual($0, first.element) }) ?? -1,
                       "anchorIndex": start.list.children.firstIndex(where: { child in start.rows.contains(where: { $0.selected && CFEqual($0.element, child) }) }) ?? -1])
+        // A keyboard row that is off screen is not reported: the list itself
+        // answers. That is so after a start message as tall as the window,
+        // which pushes the previous endpoint out below. The list still knows
+        // the row, and Up from it comes to the anchor, over separators only.
+        // The anchor is the one message ticked, so arriving is its own proof,
+        // and any other message on the way means this is not that row.
+        if endpointFocus, CFEqual(first.element, start.list.element) {
+            var landed = false
+            for _ in 0..<5 where !landed {
+                let last = first
+                try navigationKey(126)
+                let deadline = clock() + 2
+                var next: WCNode?
+                repeat {
+                    try frontmost()
+                    if let node = focusedNode(), !CFEqual(node.element, start.list.element), !CFEqual(node.element, last.element),
+                       node.id != "virtual_cell", !node.rect.isEmpty { next = node; break }
+                    try pause(0.001)
+                } while clock() < deadline
+                guard let next else { break }
+                first = next
+                if first.id == "chat_bubble_item_view" {
+                    guard first.selected else { throw WeChatAutomationError.selection }
+                    landed = true
+                }
+            }
+            steps.append(["kind": "keyboard-row-recovered", "landed": landed])
+        }
         // A native share rebuilds the list. Its current keyboard row can stay
         // on the previous batch's endpoint while the context menu selected
         // its neighbour. Align within this one fresh child array, including
