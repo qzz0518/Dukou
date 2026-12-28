@@ -30,4 +30,11 @@ final class WeChatLabelTests: XCTestCase {
         }
         XCTAssertFalse(WeChatLabel.isLeavingPrompt("Leave Group"))
     }
+
+    /// The title alone: the body and its link name the same terms.
+    func testTheUsageNoticeIsKnownByItsTitle() {
+        for text in ["功能使用须知", "功能使用須知", "Feature Usage Guidelines"] { XCTAssertTrue(WeChatLabel.isUsageNotice(text), text) }
+        XCTAssertFalse(WeChatLabel.isUsageNotice("《功能使用须知》"))
+        XCTAssertFalse(WeChatLabel.isUsageNotice("即将离开微信，打开其他应用"))
+    }
 }

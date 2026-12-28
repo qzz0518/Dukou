@@ -2095,6 +2095,13 @@ final class WeChatAccessibility {
         return ok.count == 1 ? ok.first : nil
     }
 
+    private func hasUsageNotice(_ nodes: [WCNode]) -> Bool {
+        nodes.contains { notice in
+            notice.role == "AXStaticText" && notice.strings.contains(where: WeChatLabel.isUsageNotice) &&
+            nodes.contains { $0.role == "AXSheet" && $0.rect.contains(notice.rect) }
+        }
+    }
+
     private func readyIDs(at ready: URL) throws -> Set<String> {
         var retries = 0
         while true {
@@ -2150,14 +2157,24 @@ final class WeChatAccessibility {
         // Never retry a possibly successful click. Verify the next UI state.
         try press(try waitShareEntry())
         var confirmed = false, lastLook = 0.0
-        let receiptDeadline = clock() + 45
+        var receiptDeadline = clock() + 45
         repeat {
             // Looked for every quarter second rather than every turn: this loop
             // also waits out WeChat packing a large export, and older builds
             // never ask at all.
             if !confirmed, clock() - lastLook >= 0.25 {
                 lastLook = clock()
-                if let ok = leaveConfirmation(in: try scan()) {
+                var nodes = try scan()
+                if hasUsageNotice(nodes) {
+                    // Accepting terms is the user's to do. Nothing goes on
+                    // behind the notice, so reading it costs no waiting time.
+                    steps.append(["kind": "usage-notice"])
+                    progress(L10n.text("微信弹出了《功能使用须知》，请阅读后自行选择，Dukou 会等你。"))
+                    while hasUsageNotice(nodes) { try pause(0.2); nodes = try scan() }
+                    progress(L10n.text("正在等待微信导出…"))
+                    receiptDeadline = clock() + 45
+                }
+                if let ok = leaveConfirmation(in: nodes) {
                     try click(CGPoint(x: ok.rect.midX, y: ok.rect.midY))
                     steps.append(["kind": "leave-confirmation"])
                     confirmed = true

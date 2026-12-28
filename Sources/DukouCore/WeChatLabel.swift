@@ -40,6 +40,12 @@ public enum WeChatLabel: Sendable {
         return ["即将离开微信", "即将离开WeChat", "即將離開微信", "即將離開WeChat", "LeavingWeixin", "LeavingWeChat"].contains(where: text.hasPrefix)
     }
 
+    /// The title of the terms WeChat asks an account to accept, once, before it
+    /// hands a forward to another app. The user's to answer, never Dukou's.
+    public static func isUsageNotice(_ text: String) -> Bool {
+        ["功能使用须知", "功能使用須知", "FeatureUsageGuidelines"].contains(compact(text))
+    }
+
     public static func compact(_ text: String) -> String {
         text.filter { !$0.isWhitespace }.replacingOccurrences(of: "…", with: "...")
     }

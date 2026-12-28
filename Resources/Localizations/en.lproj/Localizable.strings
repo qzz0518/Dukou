@@ -385,3 +385,5 @@
 "附带" = "Include";
 "图片" = "Photos";
 "视频" = "Videos";
+"微信弹出了《功能使用须知》，请阅读后自行选择，Dukou 会等你。" = "WeChat is showing its Feature Usage Guidelines. Read them and choose; Dukou will wait.";
+"正在等待微信导出…" = "Waiting for WeChat to export…";
