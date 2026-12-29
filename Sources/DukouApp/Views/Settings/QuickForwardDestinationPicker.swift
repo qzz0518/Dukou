@@ -22,6 +22,7 @@ struct QuickForwardDestinationPicker: View {
     let onShowFolder: () -> Void
     let onRefresh: () -> Void
     let identifierPrefix: String
+    var folderOnly = false
 
     @State private var hoveringFolder = false
     @FocusState private var folderFocused: Bool
@@ -29,15 +30,17 @@ struct QuickForwardDestinationPicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.m) {
-            SettingsChoiceStrip(
-                title: L10n.text("送到"),
-                selection: Binding(get: { folder != nil }, set: { $0 ? onShowFolder() : onShowApplications() }),
-                choices: [
-                    .init(id: false, title: L10n.text("应用"), symbol: "macwindow"),
-                    .init(id: true, title: L10n.text("文件夹"), symbol: "folder"),
-                ]
-            )
-            .accessibilityIdentifier(identifierPrefix + ".destination")
+            if !folderOnly {
+                SettingsChoiceStrip(
+                    title: L10n.text("送到"),
+                    selection: Binding(get: { folder != nil }, set: { $0 ? onShowFolder() : onShowApplications() }),
+                    choices: [
+                        .init(id: false, title: L10n.text("应用"), symbol: "macwindow"),
+                        .init(id: true, title: L10n.text("文件夹"), symbol: "folder"),
+                    ]
+                )
+                .accessibilityIdentifier(identifierPrefix + ".destination")
+            }
 
             if let folder {
                 FormRow(L10n.text("位置")) { folderButton(folder) }
@@ -57,6 +60,12 @@ struct QuickForwardDestinationPicker: View {
                 caption(markdown?.wrappedValue == true
                         ? L10n.text("存成文件夹：Markdown 笔记加附件，可直接放进 Obsidian。")
                         : L10n.text("ZIP 保存到此文件夹，同名文件自动改名。"))
+            } else if folderOnly {
+                FormRow(L10n.text("位置")) {
+                    Button(L10n.text("选择文件夹"), action: onChooseFolder)
+                        .buttonStyle(SettingsActionButtonStyle())
+                        .accessibilityIdentifier(identifierPrefix + ".folder")
+                }
             } else {
                 FormRow(L10n.text("应用")) {
                     HStack(spacing: Space.s) {

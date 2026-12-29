@@ -88,7 +88,44 @@ final class WeChatForwardTests: XCTestCase {
         XCTAssertEqual(loaded.recent, preferences.recent)
     }
 
-    func testOnlyCountRangesCanStartAutomationWhileOldTimePresetsArePreserved() throws {
+    func testAllMessagesIgnoreTheLastCountAndHaveNoTimeCutoffOrEstimate() throws {
+        let end = date("2026-09-05 08:00:00")
+        let rows = try records([("2025年2月1日 07:04", "older"), ("2026年9月5日 07:05", "last")])
+        for count in [0, 1, 100, Int.max] {
+            var range = WeChatForwardRange(unit: .all, value: count)
+            XCTAssertTrue(range.isValid)
+            XCTAssertTrue(range.isAvailableForAutomation)
+            XCTAssertEqual(range.title, L10n.text("全部可转发消息"))
+            XCTAssertNil(range.estimatedTimeTitle)
+            XCTAssertNil(range.start(at: end))
+            XCTAssertEqual(try range.excludedPrefix(in: rows, at: end), 0)
+            range.unit = .messages
+            XCTAssertEqual(range.value, count)
+            XCTAssertEqual(range.isAvailableForAutomation, count > 0)
+        }
+    }
+
+    func testAllMessagesRequireAFolderAndRememberMediaChoices() throws {
+        var preset = WeChatForwardPreset(chat: "Work", range: .init(value: 5000), targetBundleIdentifier: "app.notes")
+        XCTAssertFalse(preset.requiresFolder)
+        preset.range.unit = .all
+        XCTAssertTrue(preset.requiresFolder)
+        XCTAssertFalse(preset.recommendsMergingArchives)
+
+        let folder = URL(fileURLWithPath: "/exports", isDirectory: true)
+        var preferences = WeChatForwardPreferences()
+        preferences.recordSuccess(.init(chat: "Work", range: .init(unit: .all), destinationFolder: folder,
+                                        mergeArchives: true, htmlPreview: true, saveVideos: false))
+        let loaded = WeChatForwardPreferences.decode(try JSONEncoder().encode(preferences))
+        XCTAssertEqual(loaded.draft, preferences.draft)
+        XCTAssertEqual(loaded.recent, preferences.recent)
+        XCTAssertTrue(loaded.draft.requiresFolder)
+        XCTAssertEqual(loaded.draft.destinationFolder, folder)
+        XCTAssertTrue(loaded.draft.saveImages)
+        XCTAssertFalse(loaded.draft.saveVideos)
+    }
+
+    func testCountRangesCanStartAutomationWhileOldTimePresetsArePreserved() throws {
         XCTAssertEqual(WeChatForwardRange(), WeChatForwardRange(unit: .messages, value: 100))
         XCTAssertTrue(WeChatForwardRange(unit: .messages, value: 105).isAvailableForAutomation)
         XCTAssertFalse(WeChatForwardRange(unit: .messages, value: 0).isAvailableForAutomation)

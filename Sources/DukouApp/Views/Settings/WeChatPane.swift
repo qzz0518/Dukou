@@ -33,60 +33,77 @@ struct WeChatPane: View {
                 }
                 FormRow(L10n.text("范围")) {
                     VStack(alignment: .leading, spacing: Space.s) {
-                        HStack(spacing: Space.s) {
-                            Text(L10n.text("最近")).font(Typo.paneBody)
-                            // A TextField will not take a correction back from its own
-                            // binding while it has focus, so the field owns its text and
-                            // the count follows it. Anything that is not a digit is
-                            // removed on the keystroke that typed it.
-                            TextField(L10n.text("范围数量"), text: $amount)
-                                .textFieldStyle(SettingsTextFieldStyle(numeric: true, invalid: !forward.draft.range.isValid))
-                                .multilineTextAlignment(.center)
-                                .frame(width: min(176, max(64, CGFloat(amount.count) * 8 + 24)))
-                                .accessibilityIdentifier("wechat.amount")
-                                .disabled(forward.draft.range.unit != .messages)
-                                .onChange(of: amount) { _, typed in
-                                    let digits = WeChatForwardRange.digits(typed)
-                                    if digits != typed { amount = digits }
-                                    forward.setAmount(digits)
-                                }
-                                .onChange(of: forward.draft.range.unit) { _, _ in
-                                    // Switching a legacy time preset to messages replaces
-                                    // the amount from outside the field.
-                                    amount = forward.amountText
-                                }
-                                .onChange(of: forward.draft.range.value) { _, value in
-                                    // A remembered preset can replace the count without
-                                    // changing units. Preserve empty or overflowing text
-                                    // while editing; both already map to the invalid zero.
-                                    if (Int(amount) ?? 0) != value { amount = forward.amountText }
-                                }
-                                .onAppear { amount = forward.amountText }
-                            Text(forward.draft.range.unit.title)
-                                .font(Typo.paneBody)
-                                .accessibilityIdentifier("wechat.unit")
-                            if forward.draft.range.unit != .messages {
-                                Button(L10n.text("改用条数")) { forward.useMessageCount() }
-                                    .buttonStyle(SettingsActionButtonStyle())
-                                    .accessibilityIdentifier("wechat.useMessageCount")
-                            }
-                            Spacer(minLength: Space.s)
-                            if let estimate = forward.draft.range.estimatedTimeTitle {
-                                Text(estimate)
-                                    .font(Typo.paneCaption.monospacedDigit()).foregroundStyle(Theme.inkSecondary)
-                                    .multilineTextAlignment(.trailing)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .accessibilityIdentifier("wechat.estimate")
-                            }
+                        if forward.draft.range.unit == .messages || forward.draft.range.unit == .all {
+                            SettingsChoiceStrip(
+                                title: L10n.text("范围"),
+                                selection: $forward.draft.range.unit,
+                                choices: [
+                                    .init(id: .messages, title: L10n.text("按条数"), symbol: "list.number"),
+                                    .init(id: .all, title: WeChatRangeUnit.all.title, symbol: "text.bubble"),
+                                ]
+                            )
+                            .accessibilityIdentifier("wechat.range")
                         }
-                        if forward.draft.range.unit != .messages {
-                            Text(L10n.text("按时间选取暂未开放，请改用条数。"))
+                        if forward.draft.range.unit == .all {
+                            Text(L10n.text("从最新消息往前分批保存到文件夹，仅包括这台 Mac 上微信能加载并转发的记录。"))
                                 .font(Typo.paneCaption).foregroundStyle(Theme.inkSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
-                        }
-                        if !forward.draft.range.isValid {
-                            Text(rangeValidationMessage)
-                                .font(Typo.paneCaption).foregroundStyle(Theme.danger)
+                        } else {
+                            HStack(spacing: Space.s) {
+                                Text(L10n.text("最近")).font(Typo.paneBody)
+                                // A TextField will not take a correction back from its own
+                                // binding while it has focus, so the field owns its text and
+                                // the count follows it. Anything that is not a digit is
+                                // removed on the keystroke that typed it.
+                                TextField(L10n.text("范围数量"), text: $amount)
+                                    .textFieldStyle(SettingsTextFieldStyle(numeric: true, invalid: !forward.draft.range.isValid))
+                                    .multilineTextAlignment(.center)
+                                    .frame(width: min(176, max(64, CGFloat(amount.count) * 8 + 24)))
+                                    .accessibilityIdentifier("wechat.amount")
+                                    .disabled(forward.draft.range.unit != .messages)
+                                    .onChange(of: amount) { _, typed in
+                                        let digits = WeChatForwardRange.digits(typed)
+                                        if digits != typed { amount = digits }
+                                        forward.setAmount(digits)
+                                    }
+                                    .onChange(of: forward.draft.range.unit) { _, _ in
+                                        // Switching a legacy time preset to messages replaces
+                                        // the amount from outside the field.
+                                        amount = forward.amountText
+                                    }
+                                    .onChange(of: forward.draft.range.value) { _, value in
+                                        // A remembered preset can replace the count without
+                                        // changing units. Preserve empty or overflowing text
+                                        // while editing; both already map to the invalid zero.
+                                        if (Int(amount) ?? 0) != value { amount = forward.amountText }
+                                    }
+                                    .onAppear { amount = forward.amountText }
+                                Text(forward.draft.range.unit.title)
+                                    .font(Typo.paneBody)
+                                    .accessibilityIdentifier("wechat.unit")
+                                if forward.draft.range.unit != .messages {
+                                    Button(L10n.text("改用条数")) { forward.useMessageCount() }
+                                        .buttonStyle(SettingsActionButtonStyle())
+                                        .accessibilityIdentifier("wechat.useMessageCount")
+                                }
+                                Spacer(minLength: Space.s)
+                                if let estimate = forward.draft.range.estimatedTimeTitle {
+                                    Text(estimate)
+                                        .font(Typo.paneCaption.monospacedDigit()).foregroundStyle(Theme.inkSecondary)
+                                        .multilineTextAlignment(.trailing)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .accessibilityIdentifier("wechat.estimate")
+                                }
+                            }
+                            if forward.draft.range.unit != .messages {
+                                Text(L10n.text("按时间选取暂未开放，请改用条数。"))
+                                    .font(Typo.paneCaption).foregroundStyle(Theme.inkSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            if !forward.draft.range.isValid {
+                                Text(rangeValidationMessage)
+                                    .font(Typo.paneCaption).foregroundStyle(Theme.danger)
+                            }
                         }
                     }
                 }
@@ -103,7 +120,7 @@ struct WeChatPane: View {
                             // WeChat exports a hundred messages at a time, so up
                             // to that there is one ZIP and nothing to merge; and
                             // a Markdown note is one note whatever this says.
-                            if forward.draft.range.value > 100, !forward.draft.savesMarkdown {
+                            if forward.draft.range.unit == .all || forward.draft.range.value > 100, !forward.draft.savesMarkdown {
                                 Toggle(L10n.text("合并为一个 ZIP"), isOn: $forward.draft.mergeArchives)
                                     .accessibilityIdentifier("wechat.mergeArchives")
                             }
@@ -132,11 +149,12 @@ struct WeChatPane: View {
                     onShowApplications: forward.showApplications,
                     onShowFolder: forward.showFolder,
                     onRefresh: forward.refreshApplications,
-                    identifierPrefix: "wechat"
+                    identifierPrefix: "wechat",
+                    folderOnly: forward.draft.requiresFolder
                 )
             }.disabled(forward.isBusy)
 
-            if forward.draft.destinationFolder == nil {
+            if !forward.draft.requiresFolder, forward.draft.destinationFolder == nil {
                 QuickForwardPromptSection(preferences: preferences, surface: .wechat, chat: forward.draft.chat)
                     .disabled(forward.isBusy)
             }
@@ -157,7 +175,7 @@ struct WeChatPane: View {
                             }.buttonStyle(PlainPressButtonStyle(staticFeedback: true))
                             Button(L10n.text("再次执行")) { forward.start(preset) }.buttonStyle(SettingsActionButtonStyle())
                                 .fixedSize()
-                                .disabled(!preset.range.isAvailableForAutomation)
+                                .disabled(!preset.range.isAvailableForAutomation || (preset.requiresFolder && preset.destinationFolder == nil))
                             Button { forward.forget(preset) } label: { Image(systemName: "xmark") }
                                 .buttonStyle(IconButtonStyle(size: SettingsControlMetrics.height, staticFeedback: true)).help(L10n.text("忘记这个群聊"))
                                 .accessibilityLabel(Text(L10n.text("忘记这个群聊")))

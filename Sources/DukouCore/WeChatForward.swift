@@ -1,23 +1,31 @@
 import Foundation
 
 public enum WeChatRangeUnit: String, Codable, CaseIterable, Sendable {
-    case hours, days, messages
+    case hours, days, messages, all
 
     public var title: String {
         switch self {
         case .hours: L10n.text("小时")
         case .days: L10n.text("天")
         case .messages: L10n.text("条消息")
+        case .all: L10n.text("全部可转发消息")
         }
     }
 
     /// Message counts have no product limit; only the storage type bounds them.
     /// Keep the limits of legacy time presets unchanged.
-    public var maximum: Int { self == .messages ? .max : (self == .days ? 30 : 720) }
+    public var maximum: Int {
+        switch self {
+        case .hours: 720
+        case .days: 30
+        case .messages, .all: .max
+        }
+    }
 }
 
 public struct WeChatForwardRange: Codable, Hashable, Sendable {
     public var unit: WeChatRangeUnit
+    /// The last entered count is retained while .all is selected, but never limits it.
     public var value: Int
 
     public init(unit: WeChatRangeUnit = .messages, value: Int = 100) {
@@ -25,7 +33,7 @@ public struct WeChatForwardRange: Codable, Hashable, Sendable {
         self.value = value
     }
 
-    public var isValid: Bool { value > 0 && value <= unit.maximum }
+    public var isValid: Bool { unit == .all || (value > 0 && value <= unit.maximum) }
 
     /// What the amount field may hold, filtered as it is typed.
     ///
@@ -51,12 +59,12 @@ public struct WeChatForwardRange: Codable, Hashable, Sendable {
     }
 
     /// Time presets remain decodable, but must not start the unverified UI path.
-    public var isAvailableForAutomation: Bool { unit == .messages && isValid }
+    public var isAvailableForAutomation: Bool { unit == .all || (unit == .messages && isValid) }
 
     /// Estimate at 100 messages per 5 seconds, rounded up to a whole second.
     /// Divide before rounding so even Int.max never overflows or loses precision.
     public var estimatedSeconds: Int? {
-        guard isAvailableForAutomation else { return nil }
+        guard unit == .messages, isValid else { return nil }
         return value / 20 + (value % 20 == 0 ? 0 : 1)
     }
 
@@ -82,13 +90,14 @@ public struct WeChatForwardRange: Codable, Hashable, Sendable {
         case .hours: L10n.format("最近 %d 小时", value)
         case .days: L10n.format("最近 %d 天", value)
         case .messages: L10n.format("最近 %@ 条消息", String(value))
+        case .all: unit.title
         }
     }
 
     /// WeChat's accessible timestamps contain minutes, not seconds. Rounding
     /// is explicit and shared by the collector and archive comparison.
     public func start(at end: Date) -> Date? {
-        guard unit != .messages else { return nil }
+        guard unit == .hours || unit == .days else { return nil }
         let seconds = Double(value) * (unit == .days ? 86_400 : 3600)
         return Date(timeIntervalSince1970: floor((end.timeIntervalSince1970 - seconds) / 60) * 60)
     }
@@ -161,12 +170,15 @@ public struct WeChatForwardPreset: Codable, Hashable, Identifiable, Sendable {
         )
     }
 
+    /// A whole conversation must never be pasted into another application.
+    public var requiresFolder: Bool { range.unit == .all }
+
     /// Only a folder can take an unpacked note.
     public var savesMarkdown: Bool { markdown && destinationFolder != nil }
 
     /// A recommendation only: the user can still send the individual archives.
     public var recommendsMergingArchives: Bool {
-        destinationFolder == nil && !mergeArchives && range.isAvailableForAutomation && range.value > 500
+        destinationFolder == nil && !mergeArchives && range.unit == .messages && range.value > 500
     }
 
     public static func normalizedChat(_ value: String) -> String {

@@ -61,6 +61,7 @@ final class WeChatQuickForward: ObservableObject {
 
     var canRun: Bool {
         !isBusy && !isReadingChat && !otherAutomationIsBusy() && !WeChatForwardPreset.normalizedChat(draft.chat).isEmpty && draft.range.isAvailableForAutomation &&
+        (!draft.requiresFolder || draft.destinationFolder != nil) &&
         (draft.destinationFolder.map(\.isFileURL) ?? applications.contains { $0.id == draft.targetBundleIdentifier })
     }
     /// The message a continued run starts from: shown while the chat in the
@@ -68,7 +69,7 @@ final class WeChatQuickForward: ObservableObject {
     /// past what that run exported.
     var resumableFrom: Int? {
         guard let interrupted, interrupted.chat == WeChatForwardPreset.normalizedChat(draft.chat),
-              draft.range.isAvailableForAutomation, draft.range.value > interrupted.exported else { return nil }
+              interrupted.canResume(draft.range) else { return nil }
         return interrupted.exported + 1
     }
     func refreshApplications() {
@@ -200,7 +201,7 @@ final class WeChatQuickForward: ObservableObject {
     func start(_ saved: WeChatForwardPreset? = nil, resuming: Bool = false) {
         guard !isBusy, !isReadingChat, !otherAutomationIsBusy() else { return }
         if let saved { draft = saved }
-        guard draft.range.unit == .messages else {
+        guard draft.range.unit == .messages || draft.range.unit == .all else {
             status = nil
             error = WeChatAutomationError.timeRangeUnavailable.localizedDescription
             return
@@ -283,7 +284,7 @@ final class WeChatQuickForward: ObservableObject {
             }
             var earlier: WeChatForwardInterruption?
             if resuming {
-                guard var record = stored.interrupted, record.chat == preset.chat, preset.range.value > record.exported else {
+                guard var record = stored.interrupted, record.chat == preset.chat, record.canResume(preset.range) else {
                     throw WeChatAutomationError.resumeLost
                 }
                 // Cleared from 记录 or aged out, those files cannot go along
@@ -291,6 +292,7 @@ final class WeChatQuickForward: ObservableObject {
                 // carry on from.
                 let reader = InboxReader(inbox: inbox)
                 if !record.batches.allSatisfy({ reader.batch(at: inbox.ready.appendingPathComponent($0))?.items.count == 1 }) {
+                    guard !preset.requiresFolder else { throw WeChatAutomationError.resumeLost }
                     record.batches = []
                     record.counts = []
                 }
@@ -409,6 +411,9 @@ final class WeChatQuickForward: ObservableObject {
                 status = preset.savesMarkdown
                     ? L10n.format("已保存 Markdown 笔记到 %@ · 约 %d 条消息", folderName, capture.messageCount)
                     : L10n.format("已保存 %d 个 ZIP 到 %@ · 约 %d 条消息", urls.count, folderName, capture.messageCount)
+                if preset.requiresFolder, capture.selectedCount != capture.messageCount {
+                    error = L10n.format("选中 %d 条，文件中识别到约 %d 条。请核对微信导出的记录。", capture.selectedCount, capture.messageCount)
+                }
                 if !savedOutcome { error = L10n.text("文件已保存，但部分记录状态未能保存。") }
                 if let folder = preset.destinationFolder { NSWorkspace.shared.open(folder) }
             } else {
