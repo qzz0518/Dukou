@@ -8,7 +8,7 @@ import Vision
 enum WeChatAutomationError: Error, LocalizedError {
     case notRunning, interfaceHidden, wrongChat, busyChat, focusChanged, historyIncomplete, noMessages
     case selection, loading, unreadable, screenRecording, unsupportedLayout, missingShare, ambiguousReceipt, receiptTimeout, invalidArchive, timeRangeUnavailable
-    case noSelectionMenu, notificationInTheWay, resumeLost, historyUnconfirmed, termsNotAccepted
+    case noSelectionMenu, notificationInTheWay, resumeLost, historyUnconfirmed, termsNotAccepted, clicksNotAllowed
     case control(String)
 
     var errorDescription: String? {
@@ -34,6 +34,7 @@ enum WeChatAutomationError: Error, LocalizedError {
         case .noSelectionMenu: L10n.text("右键这一批的起点消息和它相邻的消息，微信都没有弹出“多选”，已停止。请把 ~/Library/Logs/Dukou/WeChat/latest.json 附到 GitHub 反馈中。")
         case .notificationInTheWay: L10n.text("一条系统通知挡住了微信，已停止。请关掉通知后重试。")
         case .resumeLost: L10n.text("没能找回上次中断的位置，可能这期间聊天记录有变动。请从头重新导出，之前已导出的文件仍保留在暂存架。")
+        case .clicksNotAllowed: L10n.text("macOS 只允许 Dukou 控制个别应用，这样它能读到微信，但它的鼠标点击会被系统丢弃，所以没有开始。完整权限在「系统设置 › 隐私与安全性 › System & App Protection Override」，是否开启请自行决定。")
         case .termsNotAccepted: L10n.text("微信的《功能使用须知》没有被接受，所以没有导出任何内容。需要导出时请重新执行，并在微信里选择“确定”。")
         case .control(let label): L10n.format("微信没有显示“%@”。请回到普通聊天窗口后重试。", label)
         }
@@ -209,6 +210,19 @@ final class WeChatAccessibility {
         self.makeRoom = makeRoom
         root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 1)
+    }
+
+    /// Whether macOS lets this process click anywhere at all.
+    ///
+    /// From 27.3 on Accessibility can be given for chosen apps only, and
+    /// `AXIsProcessTrusted` says yes to that. WeChat can then be read, and
+    /// every click posted is dropped without an error: a run saw six right
+    /// clicks open no menu and reported it as WeChat's doing. Posting to
+    /// WeChat's process instead is no way round, its list ignores such clicks.
+    private static var mayClick: Bool {
+        guard #available(macOS 27.3, *) else { return true }
+        let options = [kAXTrustedCheckOptionTargetBundleIdentifier: kAXTrustedCheckTargetAllApplications] as CFDictionary
+        return AXIsProcessTrustedWithOptions(options)
     }
 
     static func currentChat() throws -> String {
@@ -2407,6 +2421,7 @@ final class WeChatAccessibility {
                  onBatch: (WeChatForwardInterruption) -> Void = { _ in }) throws -> WeChatCapture {
         guard range.unit == .messages || range.unit == .all else { throw WeChatAutomationError.timeRangeUnavailable }
         guard range.isValid else { throw WeChatAutomationError.selection }
+        guard Self.mayClick else { throw WeChatAutomationError.clicksNotAllowed }
         if let earlier {
             guard earlier.chat == chat, earlier.canResume(range), earlier.batches.count == earlier.counts.count else { throw WeChatAutomationError.resumeLost }
         }
