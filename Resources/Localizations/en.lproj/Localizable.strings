@@ -233,6 +233,12 @@
 "粘贴文件" = "Paste files";
 "粘贴方式" = "Paste format";
 "粘贴路径" = "Paste paths";
+"按条数" = "By count";
+"全部可转发消息" = "All forwardable messages";
+"从最新消息往前分批保存到文件夹，仅包括这台 Mac 上微信能加载并转发的记录。" = "Save batches to a folder, newest first. Only messages WeChat can load and forward on this Mac are included.";
+"正在确认这台 Mac 上最早的消息…" = "Checking the earliest message on this Mac…";
+"无法确认本机聊天记录的起点。请在微信中检查历史消息是否加载完成后重试。" = "Could not verify the start of local chat history. Check that WeChat has loaded older messages and try again.";
+"选中 %d 条，文件中识别到约 %d 条。请核对微信导出的记录。" = "Selected %d messages, found about %d in the files. Check the exports against WeChat.";
 "范围数量" = "Range amount";
 "记住的群聊" = "Remembered groups";
 "请先关闭微信的聊天记录窗口，或退出正在进行的多选、转发。" = "Close WeChat history or finish the current selection or forward before starting.";

@@ -8,7 +8,7 @@ import Vision
 enum WeChatAutomationError: Error, LocalizedError {
     case notRunning, interfaceHidden, wrongChat, busyChat, focusChanged, historyIncomplete, noMessages
     case selection, loading, unreadable, screenRecording, unsupportedLayout, missingShare, ambiguousReceipt, receiptTimeout, invalidArchive, timeRangeUnavailable
-    case noSelectionMenu, notificationInTheWay, resumeLost
+    case noSelectionMenu, notificationInTheWay, resumeLost, historyUnconfirmed
     case control(String)
 
     var errorDescription: String? {
@@ -18,6 +18,7 @@ enum WeChatAutomationError: Error, LocalizedError {
         case .wrongChat: L10n.text("没有找到唯一匹配的群聊。请先在微信中打开这个群，再重新执行。")
         case .busyChat: L10n.text("请先关闭微信的聊天记录窗口，或退出正在进行的多选、转发。")
         case .focusChanged: L10n.text("前台应用或群聊发生了变化，已停止微信操作。")
+        case .historyUnconfirmed: L10n.text("无法确认本机聊天记录的起点。请在微信中检查历史消息是否加载完成后重试。")
         case .historyIncomplete: L10n.text("未能读到范围起点。请缩小范围，或先在微信中加载更早的聊天记录。")
         case .noMessages: L10n.text("这个时间范围内没有消息。")
         case .selection: L10n.text("无法准确选中这一批消息，已停止。请缩小范围后重试。")
@@ -94,6 +95,7 @@ struct WeChatCapture: Sendable {
     /// Newest batch first. Delivery reverses this so attached ZIPs read forward.
     let directories: [URL]
     let batchMessageCounts: [Int]
+    let selectedCount: Int
     let messageCount: Int
     let readSeconds: Double
     let captureSeconds: Double
@@ -1050,7 +1052,7 @@ final class WeChatAccessibility {
     }
 
     private struct Selection {
-        let count: Int
+        let range: WeChatBatchRange
         let checkpoint: Checkpoint
     }
     private struct Checkpoint {
@@ -1144,6 +1146,76 @@ final class WeChatAccessibility {
         var count: CFIndex = 0
         guard AXUIElementGetAttributeValueCount(list, "AXChildren" as CFString, &count) == .success else { return 0 }
         return Int(count)
+    }
+
+    /// AXChildren above the viewport are virtual cells. At the top the only
+    /// rows allowed before the first bubble are concrete time/notice rows.
+    /// A spinner, failed read or placeholder cannot stand in for that prefix.
+    private func historyStart(at bubble: WCNode, in children: [AXUIElement]) -> WeChatHistoryStart? {
+        guard bubble.id == "chat_bubble_item_view", let label = bubble.strings.first,
+              let index = children.firstIndex(where: { CFEqual($0, bubble.element) }) else { return nil }
+        var separators: [String] = []
+        for child in children.prefix(index) {
+            let node = WCNode(child)
+            guard node.readError == .success, !node.rect.isEmpty, node.role == "AXStaticText",
+                  node.id != "virtual_cell", node.id != "chat_bubble_item_view",
+                  let text = node.strings.first else { return nil }
+            separators.append(text)
+        }
+        return WeChatHistoryStart(separators: separators, label: label)
+    }
+
+    /// Home asks WeChat for another page. Up alone stops at the top of
+    /// whatever is already loaded. Probe in normal mode, where an upward
+    /// gesture can still fetch history, and check the same edge again after
+    /// the final share. No deadline or lack of motion counts as success.
+    private func findHistoryStart() throws -> WeChatHistoryStart {
+        phase = "history-start"
+        progress(L10n.text("正在确认这台 Mac 上最早的消息…"))
+        var page = try stablePage()
+        guard try focusList(page) else { throw WeChatAutomationError.historyUnconfirmed }
+        let owner = try window(of: page)
+        var probe = WeChatHistoryStart.Probe()
+        var stalled = 0
+        let deadline = clock() + 600
+        while clock() < deadline {
+            try verifyChat()
+            let previous = page.signature
+            switch probe.next {
+            case .home: try navigationKey(115, anywhereInList: true)
+            case .scroll: try scroll(page.list.element, delta: WeChatScrollStep.maximumDelta)
+            }
+            try pause(0.1)
+            page = try stablePage(timeout: 5)
+            guard CFEqual(try window(of: page).element, owner.element) else { throw WeChatAutomationError.focusChanged }
+            func candidate(_ page: Page) -> WeChatHistoryStart? {
+                guard let focused = focusedNode(), let first = page.list.children.first,
+                      CFEqual(focused.element, first), !focused.rect.isEmpty,
+                      focused.rect.minY >= page.list.rect.minY - 2,
+                      !focused.rect.intersection(page.list.rect).isNull,
+                      let bubble = page.rows.first, bubble.role == "AXStaticText",
+                      (wcAttribute(page.list.element, kAXElementBusyAttribute) as? Bool) != true else { return nil }
+                return historyStart(at: bubble, in: page.list.children)
+            }
+            if let edge = candidate(page), !edge.hasLoadPrompt {
+                // Give a pending disk load time to prepend rows, even on a
+                // short chat where neither the wheel nor Home moves a pixel.
+                try pause(1)
+                page = try stablePage(timeout: 5)
+                try verifyChat()
+                guard CFEqual(try window(of: page).element, owner.element) else { throw WeChatAutomationError.focusChanged }
+                if candidate(page) == edge {
+                    if let confirmed = probe.observe(edge) { return confirmed }
+                    stalled = 0
+                    continue
+                }
+            }
+            _ = probe.observe(nil)
+            stalled = previous == page.signature ? stalled + 1 : 0
+            guard stalled < 5 else { throw WeChatAutomationError.historyUnconfirmed }
+            if stalled > 0 { try pause(0.5) }
+        }
+        throw WeChatAutomationError.historyUnconfirmed
     }
 
     /// Keep requesting the top until history is loaded, then return once. The
@@ -1270,7 +1342,7 @@ final class WeChatAccessibility {
 
     /// End jumps through the loaded history immediately. Verified wheel
     /// bursts remain the fallback when native keyboard navigation is absent.
-    private func returnToLatest(from start: Page) throws -> Page {
+    private func returnToLatest(from start: Page, requireEnd: Bool = false) throws -> Page {
         let resuming = phase
         phase = "return-to-latest"
         defer { phase = resuming }
@@ -1278,6 +1350,12 @@ final class WeChatAccessibility {
         if try focusList(page) {
             try navigationKey(119) // End
             page = try stablePage(timeout: 5)
+            if requireEnd {
+                // AXChildren only extends to the bottom of the viewport. A
+                // downward probe must leave End on the last item as well.
+                try scroll(page.list.element, delta: -WeChatScrollStep.maximumDelta)
+                page = try stablePage(timeout: 5)
+            }
             // Verify End actually focused the final child; a successful key
             // post alone does not establish that this is the latest message.
             // The final row can also be a timestamp or a "拍了拍" notice.
@@ -1287,6 +1365,7 @@ final class WeChatAccessibility {
                CFEqual(last, focused.element), !focused.rect.intersection(page.list.rect).isNull,
                let newest = page.rows.last, page.canCheck(newest) { return page }
         }
+        guard !requireEnd else { throw WeChatAutomationError.historyUnconfirmed }
         // Usually the list is already where this wants it — every batch anchor
         // comes through here — so the first burst is small enough to find that
         // out cheaply, and doubles only while there is still distance to cover.
@@ -1314,7 +1393,7 @@ final class WeChatAccessibility {
     /// bubble; non-message rows (timestamps/system notices) are not counted.
     /// Wait only until that particular key has changed focus, never a fixed
     /// gesture delay. Count message rows without interpreting their contents.
-    private func keyboardRange(from start: Page, limit: Int, endpointFocus: Bool = false) throws -> (Page, WeChatViewport)? {
+    private func keyboardRange(from start: Page, limit: Int, endpointFocus: Bool, oldest: WeChatHistoryStart?) throws -> (Page, WeChatViewport, WeChatBatchRange)? {
         guard try focusList(start), var first = focusedNode() else { return nil }
         steps.append(["kind": "keyboard-setup", "focusID": first.id, "role": first.role,
                       "selected": first.selected,
@@ -1358,7 +1437,31 @@ final class WeChatAccessibility {
         var count = 1
         let deadline = clock() + 35
         var keys = 0
-        while count < limit {
+        // Only the first materialised bubble after the known separators can
+        // finish an all-history batch, even for one row or an exact hundred.
+        func endpoint(_ row: WCNode, in children: [AXUIElement]) throws -> WeChatBatchRange? {
+            let atStart: Bool
+            if let oldest, children.indices.contains(oldest.separators.count),
+               CFEqual(children[oldest.separators.count], row.element) {
+                // Up seats the bubble against the top, leaving the timestamp
+                // virtual. The wheel exposes it without moving keyboard focus.
+                var prefix = historyStart(at: row, in: children)
+                if prefix == nil, let list = settledList {
+                    try scroll(list, delta: WeChatScrollStep.maximumDelta)
+                    let top = try stablePage()
+                    guard let focused = focusedNode(), CFEqual(focused.element, row.element),
+                          let first = top.rows.first, CFEqual(first.element, row.element) else {
+                        throw WeChatAutomationError.historyUnconfirmed
+                    }
+                    prefix = historyStart(at: first, in: top.list.children)
+                }
+                guard let prefix, oldest.matchesSelection(prefix) else { throw WeChatAutomationError.historyUnconfirmed }
+                atStart = true
+            } else { atStart = false }
+            return WeChatBatchRange.endpoint(messages: count, limit: limit, reachedStart: atStart)
+        }
+        var batch = try endpoint(first, in: start.list.children)
+        while batch == nil {
             guard clock() < deadline, keys < 600 else { throw WeChatAutomationError.selection }
             try navigationKey(126)
             keys += 1
@@ -1383,10 +1486,12 @@ final class WeChatAccessibility {
                 throw WeChatAutomationError.historyIncomplete
             }
             guard let list = settledList,
-                  (wcAttribute(list, "AXChildren") as? [AXUIElement] ?? []).contains(where: { CFEqual($0, next.element) }) else { throw WeChatAutomationError.focusChanged }
+                  let children = wcAttribute(list, "AXChildren") as? [AXUIElement],
+                  children.contains(where: { CFEqual($0, next.element) }) else { throw WeChatAutomationError.focusChanged }
             if next.id == "chat_bubble_item_view" {
                 guard next.role == "AXCheckBox", !next.selected else { throw WeChatAutomationError.selection }
                 count += 1
+                batch = try endpoint(next, in: children)
             } else {
                 guard next.role == "AXStaticText" else { throw WeChatAutomationError.selection }
             }
@@ -1401,9 +1506,10 @@ final class WeChatAccessibility {
                       "focusedY": previous.rect.minY, "focusedHeight": previous.rect.height])
         guard let index = page.rows.firstIndex(where: { CFEqual($0.element, previous.element) }),
               page.rows[index].strings == previous.strings else { throw WeChatAutomationError.selection }
-        let tracked = WeChatViewport(rows: page.data, anchorIndex: index, anchorOrdinal: limit - 1)
+        guard let batch else { throw WeChatAutomationError.selection }
+        let tracked = WeChatViewport(rows: page.data, anchorIndex: index, anchorOrdinal: batch.count - 1)
         keyboardMessages += count
-        return (page, tracked)
+        return (page, tracked, batch)
     }
 
     /// Picks up an interrupted run where it stopped.
@@ -1484,7 +1590,7 @@ final class WeChatAccessibility {
         return .resume(try checkpoint(WeChatViewport(rows: page.data, anchorIndex: endpoint), page: page, keyboardOrdinal: 0), ordinal: 1)
     }
 
-    private func selectBatch(limit: Int, start: SelectionStart, latestPage: Page? = nil) throws -> Selection {
+    private func selectBatch(limit requested: Int, start: SelectionStart, latestPage: Page?, oldest: WeChatHistoryStart?) throws -> Selection {
         phase = "select-anchor"
         let anchorIndex: Int, anchorPage: Page
         var resumedFromKeyboard = false
@@ -1522,7 +1628,8 @@ final class WeChatAccessibility {
                 try budget.observe(page)
                 if let index = tracked.index(of: ordinal) {
                     let row = page.rows[index]
-                    if row.rect.minY >= page.list.rect.minY + 4,
+                    let inset: CGFloat = oldest == nil ? 4 : 0
+                    if row.rect.minY >= page.list.rect.minY + inset,
                        row.rect.minY + min(70, row.rect.height) <= page.list.rect.maxY - 4 {
                         // For next batch, the exact adjacent ordinal must be
                         // unchecked; a time trim instead reuses selected newest.
@@ -1573,11 +1680,15 @@ final class WeChatAccessibility {
         var page = selectedPage
         guard let index = page.rows.firstIndex(where: \.selected) else { throw WeChatAutomationError.selection }
         var tracked = WeChatViewport(rows: page.data, anchorIndex: index)
-        if limit == 1 { return Selection(count: 1, checkpoint: try checkpoint(tracked, page: page)) }
+        var batch = WeChatBatchRange(count: requested, reachedStart: false)
+        if requested == 1 { return Selection(range: batch, checkpoint: try checkpoint(tracked, page: page)) }
         var usedKeyboard = false
-        if let (arrived, positioned) = try keyboardRange(from: page, limit: limit, endpointFocus: resumedFromKeyboard && !viaNeighbour) {
-            page = arrived; tracked = positioned; usedKeyboard = true
+        if let (arrived, positioned, actual) = try keyboardRange(from: page, limit: requested, endpointFocus: resumedFromKeyboard && !viaNeighbour, oldest: oldest) {
+            page = arrived; tracked = positioned; batch = actual; usedKeyboard = true
+            if batch.count == 1 { return Selection(range: batch, checkpoint: try checkpoint(tracked, page: page)) }
         } else {
+            // The wheel path tracks a known ordinal but cannot prove a list boundary.
+            guard oldest == nil else { throw WeChatAutomationError.historyUnconfirmed }
             // Setting AXFocused may itself scroll in another Qt version.
             // Rebind before using the wheel fallback's initial ordinal.
             page = try stablePage()
@@ -1586,6 +1697,7 @@ final class WeChatAccessibility {
                   try checkedMessage(page.rows[anchor]) == newest else { throw WeChatAutomationError.selection }
             tracked = WeChatViewport(rows: page.data, anchorIndex: anchor)
         }
+        let limit = batch.count
         phase = "select-range"
         var unchanged = 0
         // Backed off by half whenever a step outruns the viewport tracker.
@@ -1604,6 +1716,21 @@ final class WeChatAccessibility {
             )
             if let target = tracked.index(of: limit - 1) {
                 let row = page.rows[target]
+                // A first bubble with no separator can sit flush at the top.
+                // There is then no space for the range control's inset. Use
+                // the native Shift range and verify every visible checkbox.
+                if batch.reachedStart, !viaNeighbour, page.canCheck(row),
+                   row.rect.minY < page.list.rect.minY + 4 {
+                    try click(CGPoint(x: row.rect.minX + 22, y: row.rect.midY), modifiers: .maskShift)
+                    shiftRangeClicks += 1
+                    page = try stablePage()
+                    guard pinKeyboardRow(&tracked, page: page, ordinal: limit - 1),
+                          tracked.index(of: limit - 1) == 0,
+                          page.rows.indices.filter({ page.rows[$0].selected }) == Array(0..<min(limit, page.rows.count)) else {
+                        throw WeChatAutomationError.selection
+                    }
+                    return Selection(range: batch, checkpoint: try checkpoint(tracked, page: page))
+                }
                 // A short interval at the live bottom cannot be scrolled to
                 // the top range button. WeChat's native Shift-click selects
                 // the visible interval in one action, including quoted rows.
@@ -1623,7 +1750,7 @@ final class WeChatAccessibility {
                     observe("after-shift-range", page)
                     do { try tracked.resume(page.data) } catch { throw WeChatAutomationError.selection }
                     guard page.rows.indices.filter({ page.rows[$0].selected }) == Array(target...newestIndex) else { throw WeChatAutomationError.selection }
-                    return Selection(count: limit, checkpoint: try checkpoint(tracked, page: page))
+                    return Selection(range: batch, checkpoint: try checkpoint(tracked, page: page))
                 }
                 // Qt's range button excludes a row flush against its top
                 // edge. Native Up aligns exactly there; give it the same
@@ -1653,7 +1780,7 @@ final class WeChatAccessibility {
                             do { try tracked.resume(page.data) } catch { throw WeChatAutomationError.selection }
                         }
                         guard let endpoint = tracked.index(of: limit - 1), page.rows[endpoint].selected else { throw WeChatAutomationError.selection }
-                        return Selection(count: limit, checkpoint: try checkpoint(tracked, page: page, keyboardOrdinal: usedKeyboard ? limit - 1 : nil))
+                        return Selection(range: batch, checkpoint: try checkpoint(tracked, page: page, keyboardOrdinal: usedKeyboard ? limit - 1 : nil))
                     }
                 }
                 let distance = page.list.rect.minY + 8 - row.rect.minY
@@ -2019,10 +2146,10 @@ final class WeChatAccessibility {
     func capture(range: WeChatForwardRange, ready: URL, shelfExtension: URL, identifySelf: Bool = false,
                  resuming earlier: WeChatForwardInterruption? = nil,
                  onBatch: (WeChatForwardInterruption) -> Void = { _ in }) throws -> WeChatCapture {
-        guard range.unit == .messages else { throw WeChatAutomationError.timeRangeUnavailable }
+        guard range.unit == .messages || range.unit == .all else { throw WeChatAutomationError.timeRangeUnavailable }
         guard range.isValid else { throw WeChatAutomationError.selection }
         if let earlier {
-            guard earlier.chat == chat, earlier.exported < range.value, earlier.batches.count == earlier.counts.count else { throw WeChatAutomationError.resumeLost }
+            guard earlier.chat == chat, earlier.canResume(range), earlier.batches.count == earlier.counts.count else { throw WeChatAutomationError.resumeLost }
         }
         let started = clock()
         var count = 0, selectedCount = 0, outcome = "failed"
@@ -2035,10 +2162,17 @@ final class WeChatAccessibility {
         // time inside every batch's budget. Carrying a run on reaches past
         // whatever has arrived since, too.
         let latestPage: Page?
-        if range.value > WeChatPrefetch.threshold {
-            let reach = range.value.addingReportingOverflow(earlier == nil ? 0 : WeChatResumeSearch.maximumArrivals)
-            latestPage = try prefetchHistory(target: reach.overflow ? Int.max : reach.partialValue)
-        } else { latestPage = nil }
+        let oldest: WeChatHistoryStart?
+        if range.unit == .all {
+            oldest = try findHistoryStart()
+            latestPage = try returnToLatest(from: stablePage(), requireEnd: true)
+        } else {
+            oldest = nil
+            if range.value > WeChatPrefetch.threshold {
+                let reach = range.value.addingReportingOverflow(earlier == nil ? 0 : WeChatResumeSearch.maximumArrivals)
+                latestPage = try prefetchHistory(target: reach.overflow ? Int.max : reach.partialValue)
+            } else { latestPage = nil }
+        }
         var directories = earlier?.batches.map { ready.appendingPathComponent($0) } ?? []
         var batchMessageCounts = earlier?.counts ?? []
         selectedCount = earlier?.exported ?? 0
@@ -2053,13 +2187,14 @@ final class WeChatAccessibility {
             guard let latestPage else { throw WeChatAutomationError.resumeLost }
             start = try walkToBoundary(earlier, from: latestPage)
         }
-        while selectedCount < range.value {
+        while oldest != nil || selectedCount < range.value {
             try verifyChat()
-            let limit = min(100, range.value - selectedCount)
+            let limit = oldest != nil ? 100 : min(100, range.value - selectedCount)
             progress(L10n.format("正在选择并导出消息 · 已完成约 %d 条", count))
-            let selected = try selectBatch(limit: limit, start: start, latestPage: selectedCount == 0 ? latestPage : nil)
+            let selection = try selectBatch(limit: limit, start: start, latestPage: selectedCount == 0 ? latestPage : nil, oldest: oldest)
+            let selected = selection.range
             let directory = try nativeExport(ready: ready, shelfExtension: shelfExtension)
-            start = .resume(selected.checkpoint, ordinal: selected.count)
+            start = .resume(selection.checkpoint, ordinal: selected.count)
             phase = "archive"
             let archive = try WeChatArchive.messageCount(directory: directory, cancellation: cancellation)
             let exportedCount = archive.count
@@ -2074,13 +2209,21 @@ final class WeChatAccessibility {
             // trigger extra selection, retries or a discarded native ZIP.
             selectedCount += selected.count
             count += exportedCount ?? selected.count
+            if selected.reachedStart {
+                // The native share may already have left multi-select. Confirm
+                // the oldest row once more without the sender prefix.
+                if ownsSelection { try restoreSelection() }
+                guard try findHistoryStart() == oldest else { throw WeChatAutomationError.historyUnconfirmed }
+                break
+            }
             if !newest.isEmpty {
                 onBatch(WeChatForwardInterruption(chat: chat, exported: selectedCount, newest: newest,
-                                                  batches: directories.map(\.lastPathComponent), counts: batchMessageCounts))
+                                                  batches: directories.map(\.lastPathComponent), counts: batchMessageCounts,
+                                                  allMessages: oldest == nil ? nil : true))
             }
         }
         phase = "complete"; outcome = "exported"
-        return WeChatCapture(directories: directories, batchMessageCounts: batchMessageCounts, messageCount: count, readSeconds: 0, captureSeconds: clock() - started,
+        return WeChatCapture(directories: directories, batchMessageCounts: batchMessageCounts, selectedCount: selectedCount, messageCount: count, readSeconds: 0, captureSeconds: clock() - started,
                              selfSender: selfSender)
     }
 }

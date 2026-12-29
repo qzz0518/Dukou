@@ -25,11 +25,24 @@ public struct WeChatForwardInterruption: Codable, Hashable, Sendable {
     /// names in the inbox, and the messages each holds.
     public var batches: [String]
     public var counts: [Int]
+    /// Absent on checkpoints made before full-history export.
+    public var allMessages: Bool?
     public var at: Date
 
-    public init(chat: String, exported: Int, newest: [WeChatMessageMark], batches: [String], counts: [Int], at: Date = Date()) {
+    public func canResume(_ range: WeChatForwardRange) -> Bool {
+        guard range.isAvailableForAutomation, exported > 0 else { return false }
+        if range.unit == .all {
+            // Every non-final batch in this mode holds 100 selections. A
+            // missing earlier ZIP would silently turn this into a partial export.
+            return allMessages == true && exported.isMultiple(of: 100) &&
+                batches.count == exported / 100 && counts.count == batches.count
+        }
+        return allMessages != true && range.value > exported
+    }
+
+    public init(chat: String, exported: Int, newest: [WeChatMessageMark], batches: [String], counts: [Int], at: Date = Date(), allMessages: Bool? = nil) {
         self.chat = chat; self.exported = exported; self.newest = newest
-        self.batches = batches; self.counts = counts; self.at = at
+        self.batches = batches; self.counts = counts; self.at = at; self.allMessages = allMessages
     }
 }
 
