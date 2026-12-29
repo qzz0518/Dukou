@@ -59,7 +59,9 @@ private func wcAttribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
 /// One cross-process read per node. Message contents stay in memory; only the
 /// external-share control may use a cropped visual fallback.
 private struct WCNode {
-    static let keys = ["AXRole", "AXIdentifier", "AXTitle", "AXValue", "AXDescription", "AXHelp", "AXChildren", "AXPosition", "AXSize", "AXEnabled"]
+    /// AXChildren last, so that a row can be read without it.
+    static let keys = ["AXRole", "AXIdentifier", "AXTitle", "AXValue", "AXDescription", "AXHelp", "AXPosition", "AXSize", "AXEnabled", "AXChildren"]
+    static let rowKeys = Array(keys.dropLast())
     let element: AXUIElement
     let role: String, id: String
     let strings: [String]
@@ -69,26 +71,35 @@ private struct WCNode {
     let enabled: Bool
     let readError: AXError
 
-    init(_ element: AXUIElement) {
+    init(_ element: AXUIElement) { self.init(element, keys: Self.keys) }
+
+    /// A message row, read without its children. Asking a row cut by the edge
+    /// of the list for them makes WeChat scroll it into view — measured on
+    /// 4.1.15, 58 points a read — so a page read that way moves under itself
+    /// and its rows come back overlapping. Nothing but diagnostics wants them.
+    static func row(_ element: AXUIElement) -> WCNode { WCNode(element, keys: rowKeys) }
+
+    private init(_ element: AXUIElement, keys: [String]) {
         self.element = element
         var copied: CFArray?
-        let error = AXUIElementCopyMultipleAttributeValues(element, Self.keys as CFArray, [], &copied)
+        let error = AXUIElementCopyMultipleAttributeValues(element, keys as CFArray, [], &copied)
         readError = error
-        let values: [Any] = error == .success ? (copied as? [Any] ?? []) : Self.keys.map { wcAttribute(element, $0) ?? NSNull() }
+        let values: [Any] = error == .success ? (copied as? [Any] ?? []) : keys.map { wcAttribute(element, $0) ?? NSNull() }
         func get(_ index: Int) -> Any? { values.indices.contains(index) ? values[index] : nil }
         role = get(0) as? String ?? ""
         id = get(1) as? String ?? ""
         value = get(3)
         strings = [2, 3, 4, 5].compactMap { get($0) as? String }.filter { !$0.isEmpty }
-        children = get(6) as? [AXUIElement] ?? []
+        children = get(9) as? [AXUIElement] ?? []
         var point = CGPoint.zero, size = CGSize.zero
-        if let p = get(7), CFGetTypeID(p as CFTypeRef) == AXValueGetTypeID() { AXValueGetValue(p as! AXValue, .cgPoint, &point) }
-        if let s = get(8), CFGetTypeID(s as CFTypeRef) == AXValueGetTypeID() { AXValueGetValue(s as! AXValue, .cgSize, &size) }
+        if let p = get(6), CFGetTypeID(p as CFTypeRef) == AXValueGetTypeID() { AXValueGetValue(p as! AXValue, .cgPoint, &point) }
+        if let s = get(7), CFGetTypeID(s as CFTypeRef) == AXValueGetTypeID() { AXValueGetValue(s as! AXValue, .cgSize, &size) }
         rect = CGRect(origin: point, size: size)
-        enabled = get(9) as? Bool ?? true
+        enabled = get(8) as? Bool ?? true
     }
     var selected: Bool { (value as? NSNumber)?.boolValue == true }
-
+    /// For a report on a run that has already failed; see `row`.
+    var partsForDiagnostics: [AXUIElement] { wcAttribute(element, "AXChildren") as? [AXUIElement] ?? [] }
 }
 
 struct WeChatCapture: Sendable {
@@ -97,6 +108,9 @@ struct WeChatCapture: Sendable {
     let batchMessageCounts: [Int]
     let selectedCount: Int
     let messageCount: Int
+    /// False when the whole history was exported but its first message could
+    /// not be checked a second time afterwards.
+    let startRechecked: Bool
     let readSeconds: Double
     let captureSeconds: Double
     let selfSender: String?
@@ -587,7 +601,7 @@ final class WeChatAccessibility {
 
     private func focusedNode() -> WCNode? {
         guard let value = wcAttribute(root, "AXFocusedUIElement"), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
-        let node = WCNode(value as! AXUIElement)
+        let node = WCNode.row(value as! AXUIElement)
         return node.readError == .success ? node : nil
     }
 
@@ -722,7 +736,7 @@ final class WeChatAccessibility {
                 // that suffix, not every previously loaded placeholder.
                 var materialized: [WCNode] = []
                 for child in list.children.reversed() {
-                    let node = WCNode(child)
+                    let node = WCNode.row(child)
                     if node.id == "virtual_cell", node.rect.isEmpty { break }
                     materialized.append(node)
                 }
@@ -732,7 +746,7 @@ final class WeChatAccessibility {
                 // Keep the general reader for a version with virtual cells
                 // after, or interspersed among, its materialised children.
                 if rows.isEmpty {
-                    rows = list.children.map(WCNode.init).filter {
+                    rows = list.children.map(WCNode.row).filter {
                         $0.id == "chat_bubble_item_view" && !$0.rect.intersection(list.rect).isNull
                     }
                 }
@@ -774,7 +788,7 @@ final class WeChatAccessibility {
                                             "empty": row.strings.isEmpty, "readError": Int(row.readError.rawValue)]
                 // An unlabelled row may still carry its text one level down.
                 if row.strings.isEmpty {
-                    entry["children"] = row.children.prefix(8).map { child -> [String: Any] in
+                    entry["children"] = row.partsForDiagnostics.prefix(8).map { child -> [String: Any] in
                         let node = WCNode(child)
                         return ["role": node.role, "id": node.id, "empty": node.strings.isEmpty]
                     }
@@ -945,14 +959,14 @@ final class WeChatAccessibility {
         for depth in 0..<8 {
             guard let element = current else { break }
             let id = wcAttribute(element, "AXIdentifier") as? String
-            if CFEqual(element, row.element) || (id == "chat_bubble_item_view" && WCNode(element).rect == row.rect) {
+            if CFEqual(element, row.element) || (id == "chat_bubble_item_view" && WCNode.row(element).rect == row.rect) {
                 relation = depth == 0 ? "row" : "inside-row"; break
             }
             if id == "chat_bubble_item_view" { relation = "another-row"; break }
             if id == "chat_message_list" { relation = "list"; break }
             current = wcAttribute(element, "AXParent").flatMap { CFGetTypeID($0) == AXUIElementGetTypeID() ? ($0 as! AXUIElement) : nil }
         }
-        let node = WCNode(hit.element)
+        let node = WCNode.row(hit.element)
         return ["owner": "wechat", "relation": relation, "role": node.role,
                 "id": node.id.hasPrefix("session_item_") ? "session_item_*" : node.id,
                 "rect": [Int(node.rect.minX - row.rect.minX), Int(node.rect.minY - row.rect.minY), Int(node.rect.width), Int(node.rect.height)]]
@@ -962,7 +976,7 @@ final class WeChatAccessibility {
     /// kind of message it is without saying what the message says.
     private func shape(of row: WCNode, depth: Int = 0, origin: CGPoint? = nil) -> [[String: Any]] {
         let base = origin ?? row.rect.origin
-        return row.children.prefix(8).map { child in
+        return row.partsForDiagnostics.prefix(8).map { child in
             let node = WCNode(child)
             var entry: [String: Any] = ["role": node.role, "id": node.id, "empty": node.strings.isEmpty,
                                         "rect": [Int(node.rect.minX - base.x), Int(node.rect.minY - base.y), Int(node.rect.width), Int(node.rect.height)]]
@@ -1156,7 +1170,7 @@ final class WeChatAccessibility {
               let index = children.firstIndex(where: { CFEqual($0, bubble.element) }) else { return nil }
         var separators: [String] = []
         for child in children.prefix(index) {
-            let node = WCNode(child)
+            let node = WCNode.row(child)
             guard node.readError == .success, !node.rect.isEmpty, node.role == "AXStaticText",
                   node.id != "virtual_cell", node.id != "chat_bubble_item_view",
                   let text = node.strings.first else { return nil }
@@ -1173,7 +1187,17 @@ final class WeChatAccessibility {
         phase = "history-start"
         progress(L10n.text("正在确认这台 Mac 上最早的消息…"))
         var page = try stablePage()
-        guard try focusList(page) else { throw WeChatAutomationError.historyUnconfirmed }
+        // As a share sheet closes WeChat hands focus back to the input field,
+        // and can take it off the list again just after it was put there.
+        let focusDeadline = clock() + 3
+        var refocused = 0
+        while try !focusList(page) {
+            guard clock() < focusDeadline else { throw WeChatAutomationError.historyUnconfirmed }
+            refocused += 1
+            try pause(0.1)
+            page = try stablePage()
+        }
+        if refocused > 0 { steps.append(["kind": "history-start-refocus", "tries": refocused]) }
         let owner = try window(of: page)
         var probe = WeChatHistoryStart.Probe()
         var stalled = 0
@@ -1414,7 +1438,7 @@ final class WeChatAccessibility {
             // would skip or repeat messages without a word.
             if endpointFocus {
                 guard first.id == "chat_bubble_item_view", focusIndex > anchorIndex,
-                      start.list.children[(anchorIndex + 1)..<focusIndex].allSatisfy({ WCNode($0).id != "chat_bubble_item_view" }) else {
+                      start.list.children[(anchorIndex + 1)..<focusIndex].allSatisfy({ WCNode.row($0).id != "chat_bubble_item_view" }) else {
                     throw WeChatAutomationError.selection
                 }
             }
@@ -2183,6 +2207,7 @@ final class WeChatAccessibility {
             page.rows.reversed().map { WeChatMessageMark(hash: textHash($0), height: $0.rect.height) }
         } ?? []
         var start = SelectionStart.latest
+        var startRechecked = true
         if let earlier {
             guard let latestPage else { throw WeChatAutomationError.resumeLost }
             start = try walkToBoundary(earlier, from: latestPage)
@@ -2211,9 +2236,17 @@ final class WeChatAccessibility {
             count += exportedCount ?? selected.count
             if selected.reachedStart {
                 // The native share may already have left multi-select. Confirm
-                // the oldest row once more without the sender prefix.
-                if ownsSelection { try restoreSelection() }
-                guard try findHistoryStart() == oldest else { throw WeChatAutomationError.historyUnconfirmed }
+                // the oldest row once more without the sender prefix. Every
+                // batch is exported by now, and the last one ended on that
+                // row: a check that cannot be repeated is something to tell
+                // the user, not a reason to withhold the files.
+                do {
+                    if ownsSelection { try restoreSelection() }
+                    startRechecked = try findHistoryStart() == oldest
+                }
+                catch is CancellationError { throw CancellationError() }
+                catch { startRechecked = false }
+                if !startRechecked { steps.append(["kind": "history-start-recheck-failed", "phase": phase]) }
                 break
             }
             if !newest.isEmpty {
@@ -2223,7 +2256,7 @@ final class WeChatAccessibility {
             }
         }
         phase = "complete"; outcome = "exported"
-        return WeChatCapture(directories: directories, batchMessageCounts: batchMessageCounts, selectedCount: selectedCount, messageCount: count, readSeconds: 0, captureSeconds: clock() - started,
+        return WeChatCapture(directories: directories, batchMessageCounts: batchMessageCounts, selectedCount: selectedCount, messageCount: count, startRechecked: startRechecked, readSeconds: 0, captureSeconds: clock() - started,
                              selfSender: selfSender)
     }
 }

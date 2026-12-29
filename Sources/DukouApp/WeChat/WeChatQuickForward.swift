@@ -411,7 +411,9 @@ final class WeChatQuickForward: ObservableObject {
                 status = preset.savesMarkdown
                     ? L10n.format("已保存 Markdown 笔记到 %@ · 约 %d 条消息", folderName, capture.messageCount)
                     : L10n.format("已保存 %d 个 ZIP 到 %@ · 约 %d 条消息", urls.count, folderName, capture.messageCount)
-                if preset.requiresFolder, capture.selectedCount != capture.messageCount {
+                if !capture.startRechecked {
+                    error = L10n.text("文件已保存，但没能复核最早的一条。请对照微信检查导出的开头。")
+                } else if preset.requiresFolder, capture.selectedCount != capture.messageCount {
                     error = L10n.format("选中 %d 条，文件中识别到约 %d 条。请核对微信导出的记录。", capture.selectedCount, capture.messageCount)
                 }
                 if !savedOutcome { error = L10n.text("文件已保存，但部分记录状态未能保存。") }

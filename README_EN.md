@@ -36,7 +36,7 @@ The catch is that the "Other Apps" list in the forward window ("Forward to Other
 | **Copy to Clipboard** | Just puts it on the clipboard; the ⌘V is yours |
 | **Send to Codex / Claude / any app** | One entry per app, with the app's own icon: brings it forward and pastes into its input. Codex and Claude are there from the start; add others in Settings → Entries |
 
-Quick WeChat forward and Quick Moments forward (experimental) can select, export and save messages for you.
+One step further, Quick WeChat forward and Quick Moments forward (experimental) do the selecting, exporting and pasting for you — just name what you want and how much of it.
 
 ## Features
 
@@ -47,8 +47,8 @@ Quick WeChat forward and Quick Moments forward (experimental) can select, export
 - **Send to any app.** Add an app in Settings → Entries and WeChat's menu gains a "Send to …" item with its icon; terminal-like apps can receive file paths instead.
 - **Attached prompt.** A prompt of your own is pasted before the files when sending to any app; keep up to three.
 - **Failures have a way out.** App missing, permission missing or app not in front: the files are already on the clipboard and can go to the shelf.
-- **Quick WeChat forward (experimental).** Choose a message count to paste into an app or save to a folder. Batches of up to 100 messages can include photos and videos and can be merged into one ZIP. Press Esc to stop and keep the completed batches for resuming.
-- **Unsure how many messages are in a chat?** In Settings → Quick WeChat forward, read the current chat, choose “All forwardable messages”, select a folder and start saving. Dukou locates the earliest message on this Mac, then exports from newest to oldest. This mode only saves to a folder. Check the earliest message and attachments against WeChat. Dukou cannot recover anything WeChat cannot load or forward.
+- **Quick WeChat forward (experimental).** Name a group and a count; Dukou selects and merge-forwards in WeChat, then pastes the ZIP into the current app or saves it to a folder. Photos and videos are optional, batches past 100 can be combined into one ZIP, and ESC stops it — a stopped run can pick up where it left off.
+- **Export a whole chat.** When you don't know the count, pick “All forwardable messages”: Dukou finds the earliest message, then saves batches to a folder, newest first. It covers what WeChat can load and forward on this Mac.
 - **Offline HTML preview.** An `index.html` inside the ZIP for browsing the chat as bubbles in your browser: search, filter by date, view images, play audio and video.
 - **Quick Moments forward (experimental).** Export a number of recent posts as a time-ordered TXT with the photos and videos in the same ZIP. Downloading is slow; ESC stops it.
 - **Resume and per-chat prompts.** Each chat remembers its own prompt, and sending the same chat again asks for only the messages after the last export.
