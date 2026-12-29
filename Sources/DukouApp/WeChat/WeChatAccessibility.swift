@@ -999,7 +999,11 @@ final class WeChatAccessibility {
     private func openSelectionMenu(on node: WCNode, in page: Page, attempt: Int) throws -> WCNode {
         let viewport = page.list.rect
         // Stay in the main body, above a quoted-message preview.
-        let y = node.rect.minY + min(50, node.rect.height / 2)
+        // A translated message has a second part under the first, with a menu
+        // of its own that lacks 多选. Under a one-line message that part is
+        // already at 50, so the later tries stay on the first line.
+        let depth: CGFloat = attempt < 2 ? 50 : 24
+        let y = node.rect.minY + min(depth, node.rect.height / 2)
         guard y > viewport.minY + 4, y < viewport.maxY - 4 else { throw WeChatAutomationError.selection }
         let inset = min(85, node.rect.width / 2)
         let left = attempt.isMultiple(of: 2)
@@ -1099,7 +1103,7 @@ final class WeChatAccessibility {
         // newest message, which starts the first batch, only has one above.
         for offset in [1, -1] {
             let below = offset > 0
-            for attempt in 0..<2 {
+            for attempt in 0..<4 {
                 // Each try reads the list afresh, as the anchor's own do: a
                 // right click that opened nothing may still have moved it.
                 try verifyChat()
@@ -1841,9 +1845,7 @@ final class WeChatAccessibility {
                 }
                 if let index = tracked.index(of: ordinal) {
                     let row = page.rows[index]
-                    let inset: CGFloat = oldest == nil ? 4 : 0
-                    if row.rect.minY >= page.list.rect.minY + inset,
-                       row.rect.minY + min(70, row.rect.height) <= page.list.rect.maxY - 4 {
+                    if WeChatRowReach.of(row: row.rect, in: page.list.rect) == .reachable {
                         // For next batch, the exact adjacent ordinal must be
                         // unchecked; a time trim instead reuses selected newest.
                         guard !stillSelecting || row.selected == (ordinal == 0) else { throw WeChatAutomationError.selection }
@@ -1873,7 +1875,7 @@ final class WeChatAccessibility {
                 }
                 let delta: Int32
                 if let index = tracked.index(of: ordinal) {
-                    delta = page.rows[index].rect.midY < page.list.rect.midY ? 60 : -60
+                    delta = WeChatRowReach.of(row: page.rows[index].rect, in: page.list.rect) == .above ? 60 : -60
                 } else {
                     // Small enough steps that the keyboard row stays on screen.
                     let step: Int32 = pinned ? 60 : 250
