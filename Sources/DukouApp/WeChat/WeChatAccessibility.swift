@@ -1364,6 +1364,36 @@ final class WeChatAccessibility {
         return page
     }
 
+    /// End, for as long as it still gets anywhere.
+    ///
+    /// A chat left scrolled up reopens there, holding only the messages around
+    /// that spot. End then stops on the last row of that window and WeChat
+    /// fetches some thirty newer ones under it, so one End looks exactly like
+    /// having arrived. It has when neither another End nor a downward wheel
+    /// changes anything, twice over. AXChildren only extends to the bottom of
+    /// the viewport, so its count tells apart two screens that read the same.
+    private func pressEnd(from start: Page) throws -> Page {
+        func mark(_ page: Page) -> String { "\(page.list.children.count):" + page.signature }
+        var page = start, seen = mark(start), quiet = 0, keys = 0
+        let deadline = clock() + 600
+        while quiet < 2, clock() < deadline {
+            try navigationKey(119)
+            keys += 1
+            page = try stablePage(timeout: 5)
+            if mark(page) == seen {
+                try scroll(page.list.element, delta: -WeChatScrollStep.maximumDelta)
+                try pause(0.1)
+                page = try stablePage(timeout: 5)
+            }
+            let now = mark(page)
+            quiet = now == seen ? quiet + 1 : 0
+            seen = now
+        }
+        if keys > 3 { steps.append(["kind": "return-to-latest", "keys": keys, "settled": quiet == 2]) }
+        guard quiet == 2 else { throw WeChatAutomationError.historyIncomplete }
+        return page
+    }
+
     /// End jumps through the loaded history immediately. Verified wheel
     /// bursts remain the fallback when native keyboard navigation is absent.
     private func returnToLatest(from start: Page, requireEnd: Bool = false) throws -> Page {
@@ -1372,14 +1402,7 @@ final class WeChatAccessibility {
         defer { phase = resuming }
         var page = start
         if try focusList(page) {
-            try navigationKey(119) // End
-            page = try stablePage(timeout: 5)
-            if requireEnd {
-                // AXChildren only extends to the bottom of the viewport. A
-                // downward probe must leave End on the last item as well.
-                try scroll(page.list.element, delta: -WeChatScrollStep.maximumDelta)
-                page = try stablePage(timeout: 5)
-            }
+            page = try pressEnd(from: page)
             // Verify End actually focused the final child; a successful key
             // post alone does not establish that this is the latest message.
             // The final row can also be a timestamp or a "拍了拍" notice.
