@@ -414,7 +414,7 @@ final class WeChatAccessibility {
     /// the menu-bar screen, which the developer's setup, with WeChat on another
     /// display, never did — and notification banners. The capsule steps aside;
     /// a banner is waited out, and an alert that stays is reported rather than
-    /// clicked. Any other window is clicked through as before: not every
+    /// clicked. Any other window that does not go away is clicked through: not every
     /// window drawn over another takes its clicks.
     private func makeReachable(_ point: CGPoint) throws {
         if makeRoom(point) {
@@ -422,12 +422,17 @@ final class WeChatAccessibility {
             // Let the window server see the capsule's new frame.
             try pause(0.05)
         }
-        let deadline = clock() + 8
+        let started = clock(), deadline = started + 8
         while let hit = hitTest(point), hit.pid != app.processIdentifier {
             let owner = hit.pid == getpid() ? "dukou" : NSRunningApplication(processIdentifier: hit.pid)?.bundleIdentifier ?? "pid \(hit.pid)"
             guard owner == "com.apple.notificationcenterui" else {
-                // Said once per window and stage, for the report.
-                if notedOverlays.insert(owner + "@" + phase).inserted {
+                // WeChat is the active app a moment before its window is on
+                // top: brought back from the Dock, it had its first click go
+                // into the window still drawn over it. That one leaves by
+                // itself. One that does not is waited for once per stage.
+                let overlay = owner + "@" + phase
+                if !notedOverlays.contains(overlay), clock() - started < 2 { try pause(0.02); try frontmost(); continue }
+                if notedOverlays.insert(overlay).inserted {
                     steps.append(["kind": "click-under-other-window", "owner": owner, "phase": phase])
                 }
                 return
