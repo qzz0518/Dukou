@@ -386,6 +386,106 @@ final class WeChatExportArchiveTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: item.url), data)
     }
 
+    // MARK: Adding to a note
+
+    /// Message `n` of a made-up chat: three a day, every fourth with a photo.
+    private func entry(_ n: Int, photo: String = "p") -> String {
+        let day = n / 3 + 1
+        return "·\(n % 2 == 0 ? "甲" : "乙")\n2026-9-\(day) 0\(n % 3 + 1):00\n" + (n % 4 == 0 ? "[Photo] \(photo)\(n).jpg" : "message \(n)") + "\n"
+    }
+    private func export(_ range: Range<Int>, photo: String = "p") throws -> ReadyBatch {
+        try batch([("Chat History.txt", Data(range.map { entry($0, photo: photo) }.joined(separator: "\n").utf8))]
+            + range.filter { $0 % 4 == 0 }.map { ("media/\(photo)\($0).jpg", Data([UInt8($0)])) })
+    }
+    private func saved(_ batches: [ReadyBatch]) throws -> WeChatNote {
+        let ready = try WeChatExportArchive.merge(batches, chat: "Test", fallbackCounts: batches.map { _ in 1 }, in: temporary.inbox, htmlPreview: true, markdown: true)
+        let folder = try unzip(try XCTUnwrap(InboxReader(inbox: temporary.inbox).batch(at: ready)).items[0].url)
+        return try XCTUnwrap(WeChatNote.latest(chat: "Test", in: folder))
+    }
+    private func text(_ note: WeChatNote, _ name: String = "聊天记录.md") throws -> String {
+        try String(contentsOf: note.folder.appendingPathComponent(name), encoding: .utf8)
+    }
+    private func withoutPaths(_ note: String) -> String {
+        note.replacingOccurrences(of: #"batches/\d+"#, with: "batches", options: .regularExpression)
+            .replacingOccurrences(of: #"(?m)^exported: .*$"#, with: "", options: .regularExpression)
+    }
+
+    func testAddingToANoteGivesTheNoteAFullExportWouldHave() throws {
+        let whole = try saved([export(0..<30), export(30..<60)])
+        var note = try saved([export(0..<30)])
+        XCTAssertEqual(try note.update(with: [export(5..<45), export(45..<60)]), 30)
+        XCTAssertEqual(withoutPaths(try text(note)), withoutPaths(try text(whole)))
+        for file in try text(note).matches(of: /\]\((batches[^)]+)\)/).map({ String($0.1) }) {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: note.folder.appendingPathComponent(file).path), file)
+        }
+        let media = try FileManager.default.contentsOfDirectory(atPath: note.folder.appendingPathComponent("batches/0002/media").path)
+        XCTAssertEqual(Set(media), ["p32.jpg", "p36.jpg", "p40.jpg", "p44.jpg"], "photos the note has are not saved twice")
+        XCTAssertEqual(try previewMessages(in: note.folder).count, 60)
+        let plain = try text(note, "聊天记录.txt")
+        for n in 0..<60 where n % 4 != 0 { XCTAssertEqual(plain.components(separatedBy: "message \(n)\n").count, 2, "message \(n) once") }
+
+        // And again, from where that left off.
+        note = try XCTUnwrap(WeChatNote.latest(chat: "Test", in: note.folder))
+        XCTAssertEqual(note.messages, 60)
+        XCTAssertEqual(try note.update(with: [export(40..<63)]), 3)
+        XCTAssertEqual(withoutPaths(try text(note)), withoutPaths(try text(saved([export(0..<63)]))))
+    }
+
+    func testAnUpToDateNoteIsNotTouched() throws {
+        let note = try saved([export(0..<30)]), before = try text(note)
+        XCTAssertEqual(try note.update(with: [export(5..<30)]), 0)
+        XCTAssertEqual(try text(note), before)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: note.folder.appendingPathComponent("batches").path), ["0001"])
+    }
+
+    func testMessagesTheNoteDoesNotReachAreRefusedAndNothingChanges() throws {
+        let note = try saved([export(0..<30)]), before = try text(note)
+        XCTAssertThrowsError(try note.update(with: [export(40..<60)])) { XCTAssertEqual($0 as? WeChatNote.Failure, .endNotFound) }
+        XCTAssertEqual(try text(note), before)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: note.folder.path).filter { $0.hasPrefix(".dukou") }, [])
+    }
+
+    func testTheUsersOwnWordsInANoteStay() throws {
+        let note = try saved([export(0..<30)])
+        let edited = try text(note).replacingOccurrences(of: "message 2", with: "**message 2** (my remark)")
+        try Data(edited.utf8).write(to: note.file)
+        XCTAssertEqual(try note.update(with: [export(10..<33)]), 3)
+        XCTAssertTrue(try text(note).contains("**message 2** (my remark)"))
+        XCTAssertTrue(try text(note).contains("message 31"))
+    }
+
+    /// WeChat names a photo anew in each export, and nicknames change.
+    func testTheEndIsFoundUnderOtherFileNames() throws {
+        XCTAssertEqual(try saved([export(0..<30)]).update(with: [export(5..<32, photo: "other")]), 2)
+    }
+
+    func testAMessageTakenBackSinceDoesNotHideTheEnd() throws {
+        let note = try saved([export(0..<40)])
+        let records = try WeChatTranscriptRecord.parse(((0..<33).map { $0 } + (34..<45).map { $0 }).map { entry($0) }.joined(separator: "\n"))
+        XCTAssertEqual(note.covered(in: records), 39, "40 less the one taken back")
+        XCTAssertNil(note.covered(in: Array(records.suffix(12))), "too little of it to be sure")
+    }
+
+    /// A chat is not gone through to its start for an end that is not there.
+    func testBatchesOlderThanTheEndSayItIsNotThere() throws {
+        let note = try saved([export(10..<40)])
+        func records(_ range: Range<Int>) throws -> [WeChatTranscriptRecord] { try WeChatTranscriptRecord.parse(range.map { entry($0) }.joined(separator: "\n")) }
+        XCTAssertFalse(note.isPassed(by: []))
+        XCTAssertFalse(note.isPassed(by: try records(45..<60)))
+        XCTAssertFalse(note.isPassed(by: try records(10..<60)), "the oldest message it is known by may be there itself")
+        XCTAssertTrue(note.isPassed(by: try records(5..<9) + records(45..<60)))
+    }
+
+    func testOnlyThisChatsNoteIsFound() throws {
+        let note = try saved([export(0..<30)])
+        XCTAssertNil(WeChatNote.latest(chat: "Tes", in: note.folder))
+        let renamed = note.folder.deletingLastPathComponent().appendingPathComponent("my chats/renamed")
+        try FileManager.default.createDirectory(at: renamed.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: note.folder, to: renamed)
+        try FileManager.default.moveItem(at: renamed.appendingPathComponent("聊天记录.md"), to: renamed.appendingPathComponent("Friends.md"))
+        XCTAssertEqual(WeChatNote.latest(chat: "Test", in: renamed.deletingLastPathComponent())?.file.lastPathComponent, "Friends.md")
+    }
+
     private func batch(_ files: [(String, Data)]) throws -> ReadyBatch {
         try batch(data: zip(files.map { ($0.0, $0.1, 0o100600) }))
     }

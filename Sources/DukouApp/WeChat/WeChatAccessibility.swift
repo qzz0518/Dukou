@@ -2896,9 +2896,11 @@ final class WeChatAccessibility {
 
     /// `earlier` carries an interrupted run on: its exports are counted in and
     /// returned with the new ones. `onBatch` hears, after every batch, what a
-    /// later run would need to carry this one on.
+    /// later run would need to carry this one on. `enough` is asked about every
+    /// batch as it arrives, and ends the run there by saying yes.
     func capture(range: WeChatForwardRange, ready: URL, shelfExtension: URL, identifySelf: Bool = false,
                  resuming earlier: WeChatForwardInterruption? = nil,
+                 enough: ((URL) throws -> Bool)? = nil,
                  onBatch: (WeChatForwardInterruption) -> Void = { _ in }) throws -> WeChatCapture {
         report = nil
         failureName = ""
@@ -2911,7 +2913,7 @@ final class WeChatAccessibility {
         defer { if let report { diagnostics(started: report.started, outcome: report.outcome, count: report.count) } }
         do {
             return try exportBatches(range: range, ready: ready, shelfExtension: shelfExtension, identifySelf: identifySelf,
-                                     resuming: earlier, onBatch: onBatch)
+                                     resuming: earlier, enough: enough, onBatch: onBatch)
         } catch {
             // Other errors may name a file, and with it a chat: their kind only.
             if failureContext.isEmpty { captureFailureContext() }
@@ -2920,10 +2922,13 @@ final class WeChatAccessibility {
         }
     }
 
+    /// How much history a run for new messages loads before it starts.
+    private static let recentSlots = 400
+
     private func exportBatches(range: WeChatForwardRange, ready: URL, shelfExtension: URL, identifySelf: Bool,
-                               resuming earlier: WeChatForwardInterruption?,
+                               resuming earlier: WeChatForwardInterruption?, enough: ((URL) throws -> Bool)?,
                                onBatch: (WeChatForwardInterruption) -> Void) throws -> WeChatCapture {
-        guard range.unit == .messages || range.unit == .all else { throw WeChatAutomationError.timeRangeUnavailable }
+        guard range.unit == .messages || range.unit.isOpenEnded else { throw WeChatAutomationError.timeRangeUnavailable }
         guard range.isValid else { throw WeChatAutomationError.selection }
         guard Self.mayClick else { throw WeChatAutomationError.clicksNotAllowed }
         guard AutoPaste.accessibilityStatus != .needsRelaunch else { throw AutoPaste.Failure.needsRelaunch }
@@ -2950,6 +2955,16 @@ final class WeChatAccessibility {
         if range.unit == .all {
             oldest = try findHistoryStart()
             latestPage = try returnToLatest(from: stablePage(), requireEnd: true)
+        } else if range.unit == .sinceLast {
+            // What is new is usually little, and the whole history may be
+            // years: load some of it, and the walk fetches more if it must. A
+            // chat that has no more than that may start inside a batch, and
+            // there its start is quickly found.
+            let recent = try prefetchHistory(target: Self.recentSlots)
+            if prefetchLoaded < Self.recentSlots {
+                oldest = try findHistoryStart()
+                latestPage = try returnToLatest(from: stablePage(), requireEnd: true)
+            } else { oldest = nil; latestPage = recent }
         } else {
             oldest = nil
             if range.value > WeChatPrefetch.threshold {
@@ -2972,9 +2987,11 @@ final class WeChatAccessibility {
             guard let latestPage else { throw WeChatAutomationError.resumeLost }
             start = try walkToBoundary(earlier, from: latestPage)
         }
-        while oldest != nil || selectedCount < range.value {
+        // A count of messages is the only range that ends at a number.
+        let wanted = range.unit == .messages ? range.value : .max
+        while selectedCount < wanted {
             try verifyChat()
-            let limit = oldest != nil ? 100 : min(100, range.value - selectedCount)
+            let limit = min(100, wanted - selectedCount)
             progress(L10n.format("正在选择并导出消息 · 已完成约 %d 条", count))
             let selection = try selectBatch(limit: limit, start: start, latestPage: selectedCount == 0 ? latestPage : nil, oldest: oldest)
             let selected = selection.range
@@ -2994,6 +3011,8 @@ final class WeChatAccessibility {
             // trigger extra selection, retries or a discarded native ZIP.
             selectedCount += selected.count
             count += exportedCount ?? selected.count
+            // Before the chat's start is looked at: both can be true at once.
+            if try enough?(directory) == true { break }
             if selected.reachedStart {
                 // The native share may already have left multi-select. Confirm
                 // the oldest row once more without the sender prefix. Every
