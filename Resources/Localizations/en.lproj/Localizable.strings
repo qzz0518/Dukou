@@ -385,3 +385,7 @@
 "附带" = "Include";
 "图片" = "Photos";
 "视频" = "Videos";
+"微信弹出了《功能使用须知》，请阅读后自行选择，Dukou 会等你。" = "WeChat is showing its Feature Usage Guidelines. Read them and choose; Dukou will wait.";
+"正在等待微信导出…" = "Waiting for WeChat to export…";
+"微信的《功能使用须知》没有被接受，所以没有导出任何内容。需要导出时请重新执行，并在微信里选择“确定”。" = "WeChat's Feature Usage Guidelines were not accepted, so nothing was exported. To export, run it again and choose OK in WeChat.";
+"macOS 只允许 Dukou 控制个别应用，这样它能读到微信，但它的鼠标点击会被系统丢弃，所以没有开始。完整权限在「系统设置 › 隐私与安全性 › System & App Protection Override」，是否开启请自行决定。" = "macOS lets Dukou control chosen apps only. It can read WeChat that way, but its mouse clicks are dropped, so nothing was started. Full access is in System Settings › Privacy & Security › System & App Protection Override; whether to turn it on is your decision.";
