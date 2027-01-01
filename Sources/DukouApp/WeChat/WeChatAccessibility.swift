@@ -140,7 +140,13 @@ final class WeChatAccessibility {
         AXUIElementSetMessagingTimeout(element, 0.5)
         return element
     }()
+    /// What `diagnostics` says of a run, once it is over.
+    private var report: (started: Double, outcome: String, count: Int)?
+    private var failureName = ""
     private var ownsSelection = false
+    /// The message ticked on entering multi-select is, by its place in the
+    /// list, the one that was found and clicked. See `beginSelection`.
+    private var anchorKeptItsPlace = false
     private var cleaningUp = false
     private let clock = { ProcessInfo.processInfo.systemUptime }
     private var phase = "open"
@@ -930,11 +936,23 @@ final class WeChatAccessibility {
         normal.strings.contains { plain in selecting.strings.contains { $0 == plain || $0.hasSuffix(" " + plain) } }
     }
 
+    /// The same message with a translation that arrived between the two looks.
+    private func wasTranslated(normal: WCNode, selecting: WCNode) -> Bool {
+        normal.strings.contains { plain in selecting.strings.contains { WeChatRowText.isTranslated(plain, selecting: $0) } }
+    }
+
+    /// How many rows are below this one in the whole list. WeChat adds and
+    /// drops rows at the top, so this stays put when a row's index does not.
+    private func rowsBelow(_ node: WCNode, in page: Page) -> Int? {
+        page.list.children.lastIndex { CFEqual($0, node.element) }.map { page.list.children.count - $0 - 1 }
+    }
+
     /// Puts WeChat in multi-select with exactly the anchor checked. Also says
     /// whether that took a neighbour's menu: the keyboard row is then wherever
     /// the last checkbox click left it, not on the previous batch's endpoint.
     private func beginSelection(at index: Int, in initialPage: Page) throws -> (String, Page, Bool) {
         phase = "select-anchor-menu"
+        anchorKeptItsPlace = false
         guard initialPage.rows.indices.contains(index) else { throw WeChatAutomationError.selection }
         var page = initialPage
         var tracked = WeChatViewport(rows: page.data, anchorIndex: index)
@@ -954,7 +972,10 @@ final class WeChatAccessibility {
                 try verifyChat()
                 if ownsSelection { try restoreSelection() }
                 page = try stablePage()
-                do { try tracked.resume(page.data) } catch { throw WeChatAutomationError.selection }
+                do { try tracked.resume(page.data) } catch {
+                    steps.append(["kind": "anchor-lost", "attempt": attempt + 1, "rows": page.rows.count])
+                    throw WeChatAutomationError.selection
+                }
             }
             guard let current = tracked.index(of: 0), page.rows.indices.contains(current) else { throw WeChatAutomationError.selection }
             let node = page.rows[current]
@@ -972,9 +993,13 @@ final class WeChatAccessibility {
                 _ = try waitControl(.combineAndForward, timeout: attempt == 3 ? 2 : 0.5)
                 let selectedPage = try stablePage()
                 let selected = selectedPage.rows.filter(\.selected)
-                guard selected.count == 1, let first = selected.first, sameMessage(normal: node, selecting: first) else {
+                guard selected.count == 1, let first = selected.first else { throw WeChatAutomationError.selection }
+                // The same row of the list, whatever WeChat has added above it.
+                let below = rowsBelow(node, in: page), samePlace = below != nil && below == rowsBelow(first, in: selectedPage)
+                guard sameMessage(normal: node, selecting: first) || (samePlace && wasTranslated(normal: node, selecting: first)) else {
                     throw WeChatAutomationError.selection
                 }
+                anchorKeptItsPlace = samePlace
                 observe("anchor-selected", selectedPage)
                 return (try checkedMessage(first), selectedPage, false)
             }
@@ -984,6 +1009,8 @@ final class WeChatAccessibility {
                 case .control, .selection: failure = error
                 default: throw error
                 }
+                // A miss of the menu has a step of its own.
+                if ownsSelection { steps.append(["kind": "anchor-retry", "attempt": attempt + 1, "reason": "\(error)"]) }
             }
         }
         // Four right clicks on the anchor and not one menu with 多选 — issue
@@ -1599,7 +1626,11 @@ final class WeChatAccessibility {
             // endpoint, just below this anchor with only separators between.
             // Anywhere else the anchor is not the boundary, and aligning to it
             // would skip or repeat messages without a word.
-            if endpointFocus {
+            // WeChat enters multi-select with the keyboard row at the index it
+            // had, and may put rows back at the top as it does: three of them
+            // on 4.2.2 left it above the anchor. The place the anchor itself
+            // kept in the list then says it is the boundary.
+            if endpointFocus, !anchorKeptItsPlace {
                 guard first.id == "chat_bubble_item_view", focusIndex > anchorIndex,
                       start.list.children[(anchorIndex + 1)..<focusIndex].allSatisfy({ WCNode.row($0).id != "chat_bubble_item_view" }) else {
                     throw WeChatAutomationError.selection
@@ -1710,7 +1741,8 @@ final class WeChatAccessibility {
                       "labelMatch": page.rows.contains(where: { $0.strings == previous.strings }),
                       "focusedY": previous.rect.minY, "focusedHeight": previous.rect.height])
         guard let index = page.rows.firstIndex(where: { CFEqual($0.element, previous.element) }),
-              page.rows[index].strings == previous.strings else { throw WeChatAutomationError.selection }
+              // Found by element; only the text may have gained a translation.
+              WeChatRowText.compare(previous.strings.first ?? "", now: page.rows[index].strings.first ?? "") != nil else { throw WeChatAutomationError.selection }
         guard let batch else { throw WeChatAutomationError.selection }
         let tracked = WeChatViewport(rows: page.data, anchorIndex: index, anchorOrdinal: batch.count - 1)
         keyboardMessages += count
@@ -1798,7 +1830,7 @@ final class WeChatAccessibility {
         }
         let page = try stablePage()
         guard current.id == "chat_bubble_item_view",
-              let endpoint = page.rows.firstIndex(where: { CFEqual($0.element, current.element) && $0.strings == current.strings }) else {
+              let endpoint = page.rows.firstIndex(where: { CFEqual($0.element, current.element) && WeChatRowText.compare(current.strings.first ?? "", now: $0.strings.first ?? "") != nil }) else {
             report("endpoint-off-page", arrivals: found)
             throw WeChatAutomationError.selection
         }
@@ -2406,7 +2438,7 @@ final class WeChatAccessibility {
 
     private func diagnostics(started: Double, outcome: String, count: Int) {
         let report: [String: Any] = ["schemaVersion": 8, "strategy": "native-keyboard-range", "at": ISO8601DateFormatter().string(from: Date()),
-            "outcome": outcome, "phase": phase, "seconds": clock() - started, "messageCount": count,
+            "outcome": outcome, "error": failureName, "phase": phase, "seconds": clock() - started, "messageCount": count,
             "navigationKeys": navigationKeys, "keyboardMessages": keyboardMessages, "scrolls": scrollCount, "scrollSeconds": scrollSeconds, "scanSeconds": scanSeconds, "scanCalls": scanCalls, "hitTestSeconds": hitTestSeconds, "hitTests": hitTests, "stableSeconds": stableSeconds, "exportSeconds": exportSeconds, "prefetchSeconds": prefetchSeconds, "prefetchRows": prefetchRows, "prefetchLoaded": prefetchLoaded, "scrollsByPhase": scrollsByPhase, "steps": steps, "clicks": clickCount, "rangeClicks": rangeClicks, "shiftRangeClicks": shiftRangeClicks, "exports": exportCount, "resumedBatches": resumedBatches, "keyboardPins": keyboardPins,
             "snapshots": snapshots, "unsettled": unsettled ?? [:], "receiptReadRetries": receiptReadRetries,
             "locator": locator, "visualMilliseconds": visualMilliseconds, "lastNodeCount": lastNodeCount,
@@ -2426,6 +2458,23 @@ final class WeChatAccessibility {
     func capture(range: WeChatForwardRange, ready: URL, shelfExtension: URL, identifySelf: Bool = false,
                  resuming earlier: WeChatForwardInterruption? = nil,
                  onBatch: (WeChatForwardInterruption) -> Void = { _ in }) throws -> WeChatCapture {
+        report = nil
+        // Written out here, where what ended the run is known. A report used
+        // to say 「failed」 and a stage, and leave the error itself to guess.
+        defer { if let report { diagnostics(started: report.started, outcome: report.outcome, count: report.count) } }
+        do {
+            return try exportBatches(range: range, ready: ready, shelfExtension: shelfExtension, identifySelf: identifySelf,
+                                     resuming: earlier, onBatch: onBatch)
+        } catch {
+            // Other errors may name a file, and with it a chat: their kind only.
+            failureName = error is WeChatAutomationError ? "\(error)" : "\(type(of: error))"
+            throw error
+        }
+    }
+
+    private func exportBatches(range: WeChatForwardRange, ready: URL, shelfExtension: URL, identifySelf: Bool,
+                               resuming earlier: WeChatForwardInterruption?,
+                               onBatch: (WeChatForwardInterruption) -> Void) throws -> WeChatCapture {
         guard range.unit == .messages || range.unit == .all else { throw WeChatAutomationError.timeRangeUnavailable }
         guard range.isValid else { throw WeChatAutomationError.selection }
         guard Self.mayClick else { throw WeChatAutomationError.clicksNotAllowed }
@@ -2434,7 +2483,7 @@ final class WeChatAccessibility {
         }
         let started = clock()
         var count = 0, selectedCount = 0, outcome = "failed"
-        defer { cleanup(); diagnostics(started: started, outcome: outcome, count: count) }
+        defer { cleanup(); report = (started, outcome, count) }
         progress(L10n.text("正在打开微信群聊…"))
         try openChat()
         let selfSender = identifySelf ? try currentAccountNickname() : nil

@@ -44,9 +44,11 @@ public struct WeChatFocusWalk: Sendable {
     /// The same row, found again further down a rebuilt list. For use with no
     /// key outstanding: the focus has nowhere else to have gone.
     public mutating func rebind(_ next: WeChatFocusReading) -> Bool {
-        guard let index = next.index, index > 0, next.text == current.text,
+        guard let index = next.index, index > 0, let text = WeChatRowText.compare(current.text, now: next.text),
               next.below.count >= min(1, current.below.count),
-              zip(next.below, current.below).allSatisfy(==) else { return false }
+              zip(next.below, current.below).allSatisfy(==),
+              // Translated meanwhile: then a row below has to vouch for it.
+              text == .same || !next.below.isEmpty && !current.below.isEmpty else { return false }
         current = next
         return true
     }
@@ -65,10 +67,16 @@ public struct WeChatFocusWalk: Sendable {
         // Behind a row taller than the screen nothing may be left below; the
         // index vouches for the step then.
         if let from = current.index, next.count <= current.count {
-            return index == from - 1 && (next.below.first.map { $0 == current.text } ?? true)
+            return index == from - 1 && (next.below.first.map { WeChatRowText.compare(current.text, now: $0) != nil } ?? true)
         }
         // After a rebuild the index says nothing, so the neighbour has to.
-        guard next.below.first == current.text else { return false }
+        guard let below = next.below.first else { return false }
+        switch WeChatRowText.compare(current.text, now: below) {
+        case .same: break
+        // Translated meanwhile: the row under it has to be the same one too.
+        case .grown where next.below.count > 1 && next.below[1] == current.below.first: break
+        default: return false
+        }
         // In a run of rows that all read the same, the same row in the new
         // list cannot be told from the next one, and is not guessed.
         return next.text != current.text || next.below != current.below

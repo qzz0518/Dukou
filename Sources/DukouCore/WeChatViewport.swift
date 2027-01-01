@@ -54,7 +54,7 @@ public struct WeChatViewport: Sendable {
         firstOrdinal = pinned.base; lastDisplacement = pinned.shift; rows = next
     }
 
-    private typealias Overlap = (base: Int, count: Int, shift: Double, rigid: Bool)
+    private typealias Overlap = (base: Int, count: Int, shift: Double, rigid: Bool, exact: Int)
 
     private func overlaps(_ next: [WeChatViewportRow], afterLeavingSelection: Bool = false) -> [Overlap] {
         guard !rows.isEmpty, !next.isEmpty else { return [] }
@@ -64,24 +64,31 @@ public struct WeChatViewport: Sendable {
     }
 
     private func overlap(_ next: [WeChatViewportRow], base: Int, afterLeavingSelection: Bool) -> Overlap? {
-        var shifts: [Double] = [], sameHeights = true
+        var shifts: [Double] = [], sameHeights = true, exact = 0
         for (j, row) in next.enumerated() {
             let i = firstOrdinal - (base - j)
             guard rows.indices.contains(i) else { continue }
-            let sameText = !row.text.isEmpty && (rows[i].text == row.text || (afterLeavingSelection && rows[i].text.hasSuffix(" " + row.text)))
-            guard sameText else { return nil }
+            switch WeChatRowText.compare(rows[i].text, now: row.text, named: afterLeavingSelection) {
+            case .same: exact += 1
+            // A translation takes room. Longer text on a row no taller is
+            // another message.
+            case .grown where row.height > rows[i].height + 3: break
+            default: return nil
+            }
             sameHeights = sameHeights && abs(rows[i].height - row.height) < 3
             shifts.append(row.y - rows[i].y)
         }
-        guard !shifts.isEmpty else { return nil }
+        // At least one row has to read as it did: grown ones alone prove nothing.
+        guard exact > 0 else { return nil }
         let shift = shifts.sorted()[shifts.count / 2]
         let rigid = sameHeights && shifts.allSatisfy({ abs($0 - shift) < 3 })
-        return (base, shifts.count, shift, rigid)
+        return (base, shifts.count, shift, rigid, exact)
     }
 
     private func nearest(_ candidates: [Overlap]) -> Overlap? {
         candidates.min {
             if $0.count != $1.count { return $0.count > $1.count }
+            if $0.exact != $1.exact { return $0.exact > $1.exact }
             let left = abs($0.base - firstOrdinal), right = abs($1.base - firstOrdinal)
             if left != right { return left < right }
             if $0.rigid != $1.rigid { return $0.rigid }
