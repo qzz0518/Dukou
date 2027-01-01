@@ -236,17 +236,19 @@ public struct WeChatTranscriptRecord: Equatable, Sendable {
 
     public static func parse(_ body: String, timeZone: TimeZone = .current) throws -> [Self] {
         let body = body.replacingOccurrences(of: "\r\n", with: "\n").trimmingCharacters(in: CharacterSet(charactersIn: "\u{feff}"))
-        let regex = try NSRegularExpression(pattern: #"(?m)^·([^\n]+)\n(\d{4}年\d{1,2}月\d{1,2}日 \d{2}:\d{2})\n"#)
+        // 2026年9月8日 09:10 with WeChat in Chinese, 2026-9-8 09:10 in English.
+        let regex = try NSRegularExpression(pattern: #"(?m)^·([^\n]+)\n(\d{4}年\d{1,2}月\d{1,2}日 \d{2}:\d{2}|\d{4}-\d{1,2}-\d{1,2} \d{2}:\d{2})\n"#)
         let matches = regex.matches(in: body, range: NSRange(body.startIndex..., in: body))
         guard matches.first?.range.location == 0 else { throw WeChatReadError.invalidTranscript }
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = timeZone
-        formatter.dateFormat = "yyyy年M月d日 HH:mm"
         let source = body as NSString
         return try matches.enumerated().map { index, match in
-            guard let date = formatter.date(from: source.substring(with: match.range(at: 2))) else { throw WeChatReadError.invalidTranscript }
+            let written = source.substring(with: match.range(at: 2))
+            formatter.dateFormat = written.contains("年") ? "yyyy年M月d日 HH:mm" : "yyyy-M-d HH:mm"
+            guard let date = formatter.date(from: written) else { throw WeChatReadError.invalidTranscript }
             let start = NSMaxRange(match.range)
             let end = index + 1 < matches.count ? matches[index + 1].range.location : source.length
             return Self(sender: source.substring(with: match.range(at: 1)), date: date,
