@@ -33,6 +33,25 @@ final class WeChatRowTextTests: XCTestCase {
         XCTAssertEqual(view.index(of: 0), 1)
     }
 
+    /// A reply carries what it quotes on a line of its own, and the
+    /// translation goes in above that.
+    func testATranslationGoesInBeforeTheQuotedMessage() {
+        XCTAssertEqual(WeChatRowText.compare("好的\nBob : 早安", now: "好的 Fine\nBob : 早安"), .grown)
+        XCTAssertEqual(WeChatRowText.compare("Ann 好的\nBob : 早安", now: "好的 Fine\nBob : 早安", named: true), .grown)
+        XCTAssertEqual(WeChatRowText.compare("一\n二", now: "一\n二 One\nTwo"), .grown)
+        XCTAssertNil(WeChatRowText.compare("好的\nBob : 早安", now: "好的 Fine\nBob : 晚安"))
+        XCTAssertNil(WeChatRowText.compare("好的\nBob : 早安", now: "不行 No\nBob : 早安"))
+        XCTAssertNil(WeChatRowText.compare("a\na", now: "a a"), "the two ends may not overlap")
+        XCTAssertTrue(WeChatRowText.isTranslated("好的\nBob : 早安", selecting: "Ann 好的 Fine\nBob : 早安"))
+    }
+
+    /// The second failed run: heights as they were, after batch 111.
+    func testThePlaceIsKeptWhenRepliesAreTranslatedAfterSharing() throws {
+        var view = WeChatViewport(rows: [row("Ann p", -88, 183), row("Me 甲", 95, 57), row("Ann 乙\nMe : q", 152, 100), row("Me c", 252, 103), row("Ann d", 355, 203)], anchorIndex: 1, anchorOrdinal: 99)
+        try view.resume([row("p", -88, 183), row("甲 A", 95, 156), row("乙 B\nMe : q", 251, 163), row("c", 414, 103), row("d", 517, 203)], afterLeavingSelection: true)
+        XCTAssertEqual(view.index(of: 99), 1)
+    }
+
     func testALongerMessageOfTheSameHeightIsAnotherMessage() {
         var view = WeChatViewport(rows: [row("ok", 100), row("c", 200)], anchorIndex: 0)
         XCTAssertThrowsError(try view.resume([row("ok then", 100), row("c", 200)]))

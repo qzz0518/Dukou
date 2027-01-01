@@ -143,6 +143,10 @@ final class WeChatAccessibility {
     /// What `diagnostics` says of a run, once it is over.
     private var report: (started: Double, outcome: String, count: Int)?
     private var failureName = ""
+    /// Where the last click went, and when: a run ended by another app coming
+    /// to the front has to say whether that was this click's doing.
+    private var lastClick: (point: CGPoint, at: Double)?
+    private var failureContext: [String: Any] = [:]
     private var ownsSelection = false
     /// The message ticked on entering multi-select is, by its place in the
     /// list, the one that was found and clicked. See `beginSelection`.
@@ -497,6 +501,7 @@ final class WeChatAccessibility {
         down.flags = modifiers; up.flags = modifiers
         clickCount += 1
         lastHover = nil
+        lastClick = (point, clock())
         settledList = nil
         down.post(tap: .cghidEventTap)
         // Always release a posted button, including when cancellation arrives.
@@ -1861,7 +1866,10 @@ final class WeChatAccessibility {
             // sender prefix disappears. New arrivals may also add or push out
             // visible rows. Reuse the remaining ordered context to continue
             // from the saved boundary, not from the current newest message.
-            do { try tracked.resume(page.data, afterLeavingSelection: !stillSelecting) } catch { throw WeChatAutomationError.selection }
+            do { try tracked.resume(page.data, afterLeavingSelection: !stillSelecting) } catch {
+                steps.append(["kind": "place-lost-after-share", "rows": page.rows.count, "stillSelecting": stillSelecting])
+                throw WeChatAutomationError.selection
+            }
             // The previous batch left the keyboard row on its endpoint, one
             // message newer than this anchor. After sharing every photo reads
             // 图片 whoever sent it, and a scroll step over photos reads the same
@@ -2238,14 +2246,49 @@ final class WeChatAccessibility {
     /// apps straight away, so waiting for 选择电脑中的应用 there timed out with
     /// Dukou's row already on screen (issue #10). Every scan looks for both, and
     /// whichever turns up decides: neither build waits out the other's timeout.
+    /// Whether WeChat owns the window drawn on top at `point`. The AX tree and
+    /// its hit test know a menu before the window server shows it, and a click
+    /// posted in between goes to whatever is behind: on 4.2.2 a browser came to
+    /// the front 22 ms after the share menu appeared, and that ended the run.
+    private func isOnTop(at point: CGPoint) -> Bool {
+        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return true }
+        for window in windows where (window[kCGWindowAlpha as String] as? Double ?? 1) > 0 {
+            // The Dock keeps a clear window over the whole screen.
+            guard let bounds = window[kCGWindowBounds as String] as? NSDictionary, let rect = CGRect(dictionaryRepresentation: bounds),
+                  rect.contains(point), window[kCGWindowOwnerName as String] as? String != "Dock" else { continue }
+            let owner = window[kCGWindowOwnerPID as String] as? pid_t
+            // Dukou's own capsule steps aside when the click is made.
+            if owner == getpid() { continue }
+            return owner == app.processIdentifier
+        }
+        return true
+    }
+
+    /// The share entry, once its menu is on screen and has stopped moving.
     private func waitShareEntry() throws -> WCNode {
         let started = clock()
+        var last: CGRect?, seen: Double?, waited = false
+        // Two looks that agree, both with WeChat's menu on top. Some windows
+        // stay over everything and let clicks through: after a while the menu
+        // is clicked as it always was.
+        func settled(_ node: WCNode) -> Bool {
+            let first = seen ?? clock()
+            seen = first
+            let onTop = isOnTop(at: CGPoint(x: node.rect.midX, y: node.rect.midY))
+            if !onTop, !waited { waited = true; steps.append(["kind": "share-menu-not-on-top-yet"]) }
+            defer { last = node.rect }
+            return last == node.rect && (onTop || clock() - first > 1.5)
+        }
         var deadline = started + 4
         var submenu = false
         repeat {
             try frontmost()
             let nodes = try scan()
-            if let share = shareEntry(in: nodes) { return share }
+            if let share = shareEntry(in: nodes) {
+                if settled(share) { return share }
+                try pause(0.02)
+                continue
+            }
             if !submenu {
                 guard chatMatches(nodes) else { throw WeChatAutomationError.focusChanged }
                 // The loose match only once the strict one has had the two
@@ -2257,7 +2300,9 @@ final class WeChatAccessibility {
                     more = relaxed
                 }
                 if let more {
+                    guard settled(more) else { try pause(0.02); continue }
                     try press(more)
+                    last = nil; seen = nil; waited = false
                     submenu = true
                     deadline = clock() + 4
                 }
@@ -2438,7 +2483,7 @@ final class WeChatAccessibility {
 
     private func diagnostics(started: Double, outcome: String, count: Int) {
         let report: [String: Any] = ["schemaVersion": 8, "strategy": "native-keyboard-range", "at": ISO8601DateFormatter().string(from: Date()),
-            "outcome": outcome, "error": failureName, "phase": phase, "seconds": clock() - started, "messageCount": count,
+            "outcome": outcome, "error": failureName, "failureContext": failureContext, "phase": phase, "seconds": clock() - started, "messageCount": count,
             "navigationKeys": navigationKeys, "keyboardMessages": keyboardMessages, "scrolls": scrollCount, "scrollSeconds": scrollSeconds, "scanSeconds": scanSeconds, "scanCalls": scanCalls, "hitTestSeconds": hitTestSeconds, "hitTests": hitTests, "stableSeconds": stableSeconds, "exportSeconds": exportSeconds, "prefetchSeconds": prefetchSeconds, "prefetchRows": prefetchRows, "prefetchLoaded": prefetchLoaded, "scrollsByPhase": scrollsByPhase, "steps": steps, "clicks": clickCount, "rangeClicks": rangeClicks, "shiftRangeClicks": shiftRangeClicks, "exports": exportCount, "resumedBatches": resumedBatches, "keyboardPins": keyboardPins,
             "snapshots": snapshots, "unsettled": unsettled ?? [:], "receiptReadRetries": receiptReadRetries,
             "locator": locator, "visualMilliseconds": visualMilliseconds, "lastNodeCount": lastNodeCount,
@@ -2467,6 +2512,8 @@ final class WeChatAccessibility {
                                      resuming: earlier, onBatch: onBatch)
         } catch {
             // Other errors may name a file, and with it a chat: their kind only.
+            failureContext = ["front": NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""]
+            if let lastClick { failureContext["lastClick"] = [Int(lastClick.point.x), Int(lastClick.point.y)]; failureContext["secondsSinceClick"] = clock() - lastClick.at }
             failureName = error is WeChatAutomationError ? "\(error)" : "\(type(of: error))"
             throw error
         }
