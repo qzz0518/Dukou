@@ -1,0 +1,100 @@
+<!-- sparkle-sign-warning:
+IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires updating signatures in appcasts that reference this file! This will involve re-running generate_appcast or sign_update.
+-->
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<title>Dukou 0.1.24</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff; --ink: #1d1d1f; --text: #3a3a3c; --muted: #86868b;
+  --line: #e5e5ea; --soft: #f2f2f5;
+  --new: #16865f; --improved: #6a4fd0; --fixed: #1c8a4a; --other: #6e6e73;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1e1e20; --ink: #f5f5f7; --text: #d1d1d6; --muted: #8e8e93;
+    --line: #38383c; --soft: #2a2a2e;
+    --new: #58d8a8; --improved: #b4a2ff; --fixed: #62d28c; --other: #aeaeb2;
+  }
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body {
+  margin: 0;
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+a { color: var(--new); text-underline-offset: 3px; }
+h1, h2, h3 { margin: 0; }
+.version { color: var(--ink); font-weight: 700; letter-spacing: -0.015em; }
+.meta { margin: 2px 0 0; color: var(--muted); font-variant-numeric: tabular-nums; }
+.summary { margin: 12px 0 0; color: var(--ink); }
+section { --tone: var(--other); }
+section.new { --tone: var(--new); }
+section.improved { --tone: var(--improved); }
+section.fixed { --tone: var(--fixed); }
+.tag {
+  display: inline-block;
+  padding: 1px 9px 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tone) 14%, transparent);
+  color: var(--tone);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  line-height: 18px;
+}
+section ul, section ol { margin: 0; padding: 0; list-style: none; }
+section ol { counter-reset: item; }
+section li { position: relative; padding-left: 16px; }
+section ul > li::before {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 0.62em;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--tone);
+}
+section ol > li { counter-increment: item; padding-left: 20px; }
+section ol > li::before {
+  content: counter(item) ".";
+  position: absolute;
+  left: 0;
+  color: var(--tone);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+section p { margin: 8px 0 0; }
+code {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--soft);
+  font: 0.9em/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+body { padding: 16px 20px 20px; font-size: 13px; line-height: 1.55; }
+.version { font-size: 17px; line-height: 1.3; }
+.meta { font-size: 11.5px; }
+.summary { font-size: 13.5px; line-height: 1.5; }
+section { margin-top: 16px; }
+h3 { margin-bottom: 6px; }
+section li { margin: 5px 0; }
+</style>
+</head>
+<body>
+<article>
+<header>
+<h1 class="version">Dukou 0.1.24</h1>
+<p class="meta"><time datetime="2027-01-02">Build 26 · 2027年1月2日</time></p>
+</header>
+<section class="improved"><h3><span class="tag">改进</span></h3><ul><li>适配 macOS 27.3+「系统与App保护覆盖」授权引导：自动将 Dukou 登记到 <code>+ › 最近请求</code>，在「系统设置」窗口旁停靠实时四步悬浮引导卡片（不遮挡授权弹窗），并准确识别仅单应用授权与开启完整权限后需重新打开 Dukou 的状态。</li></ul></section><section class="fixed"><h3><span class="tag">修复</span></h3><ul><li>右键点击消息前自动将超出屏幕边缘的微信聊天窗口拉回显示器可见区域（无法移动时给出明确提示），修复微信窗口伸出屏幕右侧时自发消息无法弹出「多选」菜单的问题（<a href="https://github.com/qzz0518/Dukou/issues/21">#21</a>）。</li><li>修复连续表情包、空文本消息气泡或常驻浮层导致的键盘多选卡住问题，以及分批导出中断后点击「继续」时因普通模式消息子控件焦点与进入多选初始列表焦点导致的续传失败。</li><li>在 <code>latest.json</code> 旁保留 <code>last-failure.json</code>，避免后续运行覆盖上一次失败的诊断日志。</li></ul></section><section class="other"><h3><span class="tag">致谢</span></h3><p>感谢 <a href="https://github.com/Sigejiao">@Sigejiao</a> 提交 <a href="https://github.com/qzz0518/Dukou/issues/21">#21</a> 并附上完整诊断日志。</p></section>
+</article>
+</body>
+</html>

@@ -6,6 +6,18 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>Dukou</title>
         <item>
+            <title>0.1.24</title>
+            <pubDate>Sat, 02 Jan 2027 03:11:54 +0900</pubDate>
+            <link>https://github.com/qzz0518/Dukou</link>
+            <sparkle:fullReleaseNotesLink>https://qzz0518.github.io/Dukou/updates.html</sparkle:fullReleaseNotesLink>
+            <sparkle:version>26</sparkle:version>
+            <sparkle:shortVersionString>0.1.24</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:releaseNotesLink sparkle:edSignature="Gb8a5sPsFHw/6RO7PnMmOpoJsrizqG4JpfuYIOisWEQwJeL5VbuY6dhHobqiTI+pWxGjUC7T2Rdpvd30BqqLDA==" sparkle:length="4628">https://qzz0518.github.io/Dukou/Dukou-0.1.24.html</sparkle:releaseNotesLink>
+            <sparkle:releaseNotesLink xml:lang="zh" sparkle:edSignature="YAcxfZ+77mMPM+Piy1SROl49BODz28qXkFY0HbgkzeGu1tE11ZR1kInb/bEGxXLB149a/KNn+tYDrn2nEhBxBA==" sparkle:length="4473">https://qzz0518.github.io/Dukou/Dukou-0.1.24.zh.html</sparkle:releaseNotesLink>
+            <enclosure url="https://github.com/qzz0518/Dukou/releases/download/v0.1.24/Dukou-0.1.24.dmg" length="9275570" type="application/octet-stream" sparkle:edSignature="GNRtgZPXTb0MIFRZxU6GymOmTULhBCQLJMPy8+p41JLmf4aifqGIh2kxUUTjxrtpuMoOka33wfvLqOxyVjaCDQ=="/>
+        </item>
+        <item>
             <title>0.1.23</title>
             <pubDate>Sat, 02 Jan 2027 01:56:32 +0900</pubDate>
             <link>https://github.com/qzz0518/Dukou</link>
@@ -270,6 +282,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: r9Mfd8lCBIAJYVSoCptBHl6bNQtn2niimeFYJ9TIW9i0d9Jt8N/t17UrfAppbQvcoNsd2UxYXoRjfwrLsvZUCw==
-length: 26279
+edSignature: lI0QdNU2/l69uH6U80kto4yOkCPOd2pm8hZjJaFOfm+jLaFexOLV+ibcQD7jnU1SvdbQFH87BvoFaUMtvlbhDw==
+length: 27567
 -->
