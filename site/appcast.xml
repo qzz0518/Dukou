@@ -7,14 +7,14 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
         <title>Dukou</title>
         <item>
             <title>0.1.23</title>
-            <pubDate>Sat, 02 Jan 2027 01:56:33 +0900</pubDate>
+            <pubDate>Sat, 02 Jan 2027 01:56:32 +0900</pubDate>
             <link>https://github.com/qzz0518/Dukou</link>
             <sparkle:fullReleaseNotesLink>https://qzz0518.github.io/Dukou/updates.html</sparkle:fullReleaseNotesLink>
             <sparkle:version>25</sparkle:version>
             <sparkle:shortVersionString>0.1.23</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-            <sparkle:releaseNotesLink sparkle:edSignature="h3AVYKXmirIU8TdEBACL1FsKGruq0QJo1bt96HC/fH3Yoc+1ybZskgcRGNPgmdR2HFMNqpfEqhaU5ghthOHBAw==" sparkle:length="4209">https://qzz0518.github.io/Dukou/Dukou-0.1.23.html</sparkle:releaseNotesLink>
-            <sparkle:releaseNotesLink xml:lang="zh" sparkle:edSignature="HqDgsb97DYLZ7jtp2fOveXzwvvZhSv5ph4wtHe2ZgfwADML9fJ3vy4Q+mS7eCend5NquMH5oLkxQLAdrU0blDg==" sparkle:length="4117">https://qzz0518.github.io/Dukou/Dukou-0.1.23.zh.html</sparkle:releaseNotesLink>
+            <sparkle:releaseNotesLink sparkle:edSignature="U4s+i+zCWP327XrdWi4MNfmMeQIfuZI11QCZA87Zxm5GTNO+BWcgNTSPpQX+C7iCKZUHQ7zDb5aQzDVyh5H+Cg==" sparkle:length="4559">https://qzz0518.github.io/Dukou/Dukou-0.1.23.html</sparkle:releaseNotesLink>
+            <sparkle:releaseNotesLink xml:lang="zh" sparkle:edSignature="wMdNlXjlfJBJb24Lo9Rs9nv8RKsqwpK4yQtxXCClcvh1c8rechTwUsYW0ksJ8Eo4ehSq+0K4MFS/4sgXsD1zBA==" sparkle:length="4438">https://qzz0518.github.io/Dukou/Dukou-0.1.23.zh.html</sparkle:releaseNotesLink>
             <enclosure url="https://github.com/qzz0518/Dukou/releases/download/v0.1.23/Dukou-0.1.23.dmg" length="8997023" type="application/octet-stream" sparkle:edSignature="QsClNCsw8Pz9attcETXJO/R825cAAXvaQR89Pvoai+HRSXUpbPRrXMXfDg0RXzyAfx8AHKYQGgvNe2s954D3DQ=="/>
         </item>
         <item>
@@ -270,6 +270,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: qEv58IO2cb1LlQ582hLIoNtl650w2IJlkLLIEY9+5MXPJyhNWnBj76fM38cRA0mQQ4qxeJ6dXV2a4eKPY4OTDQ==
+edSignature: r9Mfd8lCBIAJYVSoCptBHl6bNQtn2niimeFYJ9TIW9i0d9Jt8N/t17UrfAppbQvcoNsd2UxYXoRjfwrLsvZUCw==
 length: 26279
 -->
