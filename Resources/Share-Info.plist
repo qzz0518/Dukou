@@ -17,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>XPC!</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.1.22</string>
+	<string>0.1.23</string>
 	<key>CFBundleVersion</key>
-	<string>24</string>
+	<string>25</string>
 	<key>DKAppGroupIdentifier</key>
 	<string>H2P566W3PA.dev.dukou.shared</string>
 	<key>DKShareAction</key>
