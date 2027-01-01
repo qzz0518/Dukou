@@ -12,11 +12,11 @@ struct WeChatPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xl) {
             // What stops a run is said before the form, not under it.
-            if !authorization.isTrusted {
-                Notice(text: L10n.text("微信转发需要辅助功能权限。"), tone: .warn) {
-                    Button(L10n.text("开启权限")) { authorization.guideIfNeeded() }.buttonStyle(SettingsActionButtonStyle())
-                }
-            }
+            AccessibilityPermissionNotice(
+                authorization: authorization,
+                legacyMissing: L10n.text("微信转发需要辅助功能权限。"),
+                overrideMissing: L10n.format("微信转发需要「%@」权限。", authorization.pageName)
+            )
             WeChatInterfaceNotice(authorization: authorization)
 
             SettingsSection(title: L10n.text("转发内容"), systemImage: "bubble.left.and.bubble.right", spacing: Space.m) {
@@ -197,6 +197,45 @@ struct WeChatPane: View {
     }
 }
 
+/// Banner shown on quick-forward panes whenever Accessibility permission is
+/// missing, limited to chosen apps (macOS 27.3+), or waiting on a relaunch.
+struct AccessibilityPermissionNotice: View {
+    @ObservedObject var authorization: AccessibilityAuthorization
+    let legacyMissing: String
+    let overrideMissing: String
+
+    var body: some View {
+        switch authorization.status {
+        case .granted:
+            EmptyView()
+        case .notTrusted:
+            Notice(
+                text: authorization.usesOverridePage ? overrideMissing : legacyMissing,
+                tone: .warn
+            ) {
+                Button(L10n.text("开启权限")) { authorization.guideIfNeeded() }
+                    .buttonStyle(SettingsActionButtonStyle())
+            }
+        case .partial:
+            Notice(
+                text: L10n.text("macOS 仅允许 Dukou 控制个别应用，无法点击微信。请在「系统与App保护覆盖」中开启完整权限。"),
+                tone: .warn
+            ) {
+                Button(L10n.text("开启完整权限")) { authorization.guideIfNeeded() }
+                    .buttonStyle(SettingsActionButtonStyle())
+            }
+        case .needsRelaunch:
+            Notice(
+                text: L10n.text("权限已开启，重新打开 Dukou 后即可使用。"),
+                tone: .warn
+            ) {
+                Button(L10n.text("重新打开 Dukou")) { authorization.relaunch() }
+                    .buttonStyle(SettingsActionButtonStyle())
+            }
+        }
+    }
+}
+
 /// Says that this WeChat account shows Dukou no controls before the form is
 /// filled in, rather than after a run has failed on it. Shared by both quick
 /// forward panes; silent whenever WeChat cannot be judged.
@@ -208,7 +247,7 @@ struct WeChatInterfaceNotice: View {
         Group {
             if isHidden { Notice(WeChatAutomationError.interfaceHidden.localizedDescription, tone: .warn) }
         }
-        .task(id: authorization.isTrusted) { await probe() }
+        .task(id: authorization.canRead) { await probe() }
         // Logging in to WeChat, or switching accounts, happens over there.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             Task { await probe() }

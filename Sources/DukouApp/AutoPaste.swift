@@ -13,6 +13,8 @@ enum AutoPaste {
     enum Failure: Error, LocalizedError {
         case notInstalled(name: String)
         case notTrusted
+        case partialAccess
+        case needsRelaunch
         case didNotBecomeActive(name: String)
         case eventCreationFailed
 
@@ -22,6 +24,10 @@ enum AutoPaste {
                 return L10n.format("这台 Mac 上没有找到 %@。", name)
             case .notTrusted:
                 return L10n.text("Dukou 还没有「辅助功能」权限，没法代你按 ⌘V。")
+            case .partialAccess:
+                return L10n.text("macOS 只允许 Dukou 控制个别应用，没法代你按 ⌘V。请在「系统与App保护覆盖」中开启完整权限。")
+            case .needsRelaunch:
+                return L10n.text("权限已开启，需要重新打开 Dukou 后才能继续。")
             case .didNotBecomeActive(let name):
                 return L10n.format("%@ 没有切到前台，已经放弃自动粘贴。", name)
             case .eventCreationFailed:
@@ -30,9 +36,95 @@ enum AutoPaste {
         }
     }
 
+    static let usesOverridePage: Bool = AccessibilityRules.usesOverridePage(
+        ProcessInfo.processInfo.operatingSystemVersion
+    )
+
+    /// The exact localized title of the System Settings pane for Accessibility:
+    /// reads macOS's own `SecurityPrivacyExtension` string table so it tracks
+    /// `系统与App保护覆盖` (27.3+), `设备控制和数据访问` (27.2), and `辅助功能`
+    /// across languages, falling back to bundled strings if unreadable.
+    static let accessibilityPageName: String = {
+        let fallback = usesOverridePage ? L10n.text("系统与App保护覆盖") : L10n.text("辅助功能")
+        let table = "/System/Library/ExtensionKit/Extensions/SecurityPrivacyExtension.appex/Contents/Resources/Localizable.loctable"
+        guard let all = NSDictionary(contentsOfFile: table) as? [String: Any] else { return fallback }
+        let localization = Bundle.main.preferredLocalizations.first ?? "en"
+        return AccessibilityRules.systemLanguageCodes(for: localization)
+            .lazy
+            .compactMap { (all[$0] as? [String: Any])?["ACCESSIBILITY"] as? String }
+            .first { !$0.isEmpty } ?? fallback
+    }()
+
+    /// From macOS 27.3 on, Accessibility can be granted for chosen apps only,
+    /// where `AXIsProcessTrusted()` returns true while clicks and keystrokes
+    /// are silently dropped.
+    static var allApplicationsTrusted: Bool {
+        guard #available(macOS 27.3, *) else { return AXIsProcessTrusted() }
+        let options = [kAXTrustedCheckOptionTargetBundleIdentifier: kAXTrustedCheckTargetAllApplications] as CFDictionary
+        return AXIsProcessTrustedWithOptions(options)
+    }
+
+    static var canPostEvents: Bool { CGPreflightPostEventAccess() }
+
+    static var accessibilityStatus: AccessibilityStatus {
+        AccessibilityStatus.resolve(
+            usesOverridePage: usesOverridePage,
+            axTrusted: AXIsProcessTrusted(),
+            allApplicationsTrusted: allApplicationsTrusted,
+            canPostEvents: canPostEvents
+        )
+    }
+
     /// Synchronous, side-effect free and safe to call from anywhere, so the
     /// first frame of any UI that depends on it already shows the truth.
-    static var isTrusted: Bool { AXIsProcessTrusted() }
+    static var isTrusted: Bool { accessibilityStatus.isGranted }
+
+    static func requireEventPosting() throws {
+        switch accessibilityStatus {
+        case .granted: return
+        case .notTrusted: throw Failure.notTrusted
+        case .partial: throw Failure.partialAccess
+        case .needsRelaunch: throw Failure.needsRelaunch
+        }
+    }
+
+    /// On macOS 27.3+, calling both request APIs does not pop a modal dialog;
+    /// it registers Dukou under `+ › Recently Requested` in System & App
+    /// Protection Override. Earlier macOS versions stay silent so the drag card
+    /// opens Settings without a competing system dialog.
+    static func requestAccessibilityAccess() {
+        guard usesOverridePage else { return }
+        _ = CGRequestPostEventAccess()
+        _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+    }
+
+    @MainActor
+    static func relaunch() {
+        let pid = String(ProcessInfo.processInfo.processIdentifier)
+        let bundleURL = Bundle.main.bundleURL
+        let isAppBundle = bundleURL.pathExtension == "app"
+        let targetPath = isAppBundle ? bundleURL.path : (Bundle.main.executablePath ?? bundleURL.path)
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        // Wait for this PID to exit completely so the single-instance guard in
+        // `AppDelegate.applicationDidFinishLaunching` never sees a live sibling
+        // and terminates the new copy alongside the old one.
+        let reopen = isAppBundle
+            ? "exec /usr/bin/open \"$2\""
+            : "exec \"$2\" >/dev/null 2>&1 &"
+        let script = "i=0; while kill -0 \"$1\" 2>/dev/null; do [ \"$i\" -ge 200 ] && exit 0; i=$((i+1)); sleep 0.05; done; \(reopen)"
+        process.arguments = ["-c", script, "dukou-relaunch", pid, targetPath]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+            NSApp.terminate(nil)
+        } catch {
+            // Stay running rather than terminating without a replacement.
+        }
+    }
 
     static func openAccessibilitySettings() {
         guard let url = URL(
@@ -73,7 +165,7 @@ enum AutoPaste {
         // turn of its own run loop to focus its input field.
         try? await Task.sleep(nanoseconds: 350_000_000)
 
-        guard isTrusted else { throw Failure.notTrusted }
+        try requireEventPosting()
         for (index, payload) in plan.enumerated() {
             if index > 0 { try? await Task.sleep(nanoseconds: betweenPastes) }
             guard FilePasteboard.write(payload) else { throw Failure.eventCreationFailed }
@@ -92,14 +184,15 @@ enum AutoPaste {
     @MainActor
     static func pasteIntoRunning(pid: pid_t, bundleIdentifier: String, displayName: String, plan: [PastePayload], checkCancellation: () throws -> Void) async throws {
         try checkCancellation()
-        guard isTrusted else { throw Failure.notTrusted }
+        try requireEventPosting()
         guard let app = NSRunningApplication(processIdentifier: pid), app.bundleIdentifier == bundleIdentifier, !app.isTerminated else { throw Failure.didNotBecomeActive(name: displayName) }
         try await bringToFront(app, displayName: displayName, checkCancellation: checkCancellation)
         try await Task.sleep(nanoseconds: 350_000_000)
         for (index, payload) in plan.enumerated() {
             if index > 0 { try await Task.sleep(nanoseconds: betweenPastes) }
             try checkCancellation()
-            guard isTrusted, !app.isTerminated, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { throw Failure.didNotBecomeActive(name: displayName) }
+            try requireEventPosting()
+            guard !app.isTerminated, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { throw Failure.didNotBecomeActive(name: displayName) }
             guard FilePasteboard.write(payload) else { throw Failure.eventCreationFailed }
             let generation = NSPasteboard.general.changeCount
             // Recheck immediately before posting; no suspension can interleave
@@ -196,7 +289,7 @@ enum AutoPaste {
     /// that exposes no AX windows (one still launching) is the ordinary case,
     /// not a failure.
     static func restoreWindows(pid: pid_t) {
-        guard isTrusted else { return }
+        guard AXIsProcessTrusted() else { return }
         let application = AXUIElementCreateApplication(pid)
         // One second, the same cap the WeChat engine puts on its own AX reads.
         // `bringToFront` runs on the MainActor, and the global default would let

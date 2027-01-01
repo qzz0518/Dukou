@@ -90,6 +90,8 @@ final class MomentsAccessibility {
 
     init(cancellation: WeChatCancellation, progress: @escaping (String) -> Void) throws {
         guard AXIsProcessTrusted() else { throw AutoPaste.Failure.notTrusted }
+        guard AutoPaste.allApplicationsTrusted else { throw WeChatAutomationError.clicksNotAllowed }
+        guard AutoPaste.accessibilityStatus != .needsRelaunch else { throw AutoPaste.Failure.needsRelaunch }
         guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: WeChatAccessibility.bundleIdentifier).first else { throw WeChatAutomationError.notRunning }
         self.app = app; self.token = cancellation; self.progress = progress
         root = AXUIElementCreateApplication(app.processIdentifier)

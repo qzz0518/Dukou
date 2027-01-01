@@ -107,7 +107,7 @@ struct OnboardingFlow: View {
                 switch step {
                 case .entries: ShareMenuArt(targets: targets)
                 case .shelf: ShelfArt()
-                case .permissions: PermissionArt()
+                case .permissions: PermissionArt(usesOverridePage: authorization.usesOverridePage)
                 // The same menu step 1 promised, now as the thing to go and
                 // look for. It is the one picture the last step's sentence is
                 // actually about.
@@ -183,16 +183,36 @@ struct OnboardingFlow: View {
         }
     }
 
+    private var permissionDetail: String {
+        switch authorization.status {
+        case .granted, .notTrusted:
+            L10n.text("用于操作微信，以及激活目标应用并粘贴；只暂存或复制不需要。")
+        case .partial:
+            L10n.text("当前只允许控制个别应用，自动粘贴和快捷转发的鼠标点击会被系统拦截，需要开启「覆盖系统保护」。")
+        case .needsRelaunch:
+            L10n.text("权限已开启，重新打开 Dukou 后即可生效。")
+        }
+    }
+
     private var permissionsStep: some View {
         VStack(alignment: .leading, spacing: 0) {
             StepTitle(title: L10n.text("让 Dukou 代你按 ⌘V"))
 
             ChecklistRow(
                 done: authorization.isTrusted,
-                title: L10n.text("辅助功能"),
-                detail: L10n.text("用于操作微信，以及激活目标应用并粘贴；只暂存或复制不需要。")
+                title: authorization.pageName,
+                detail: permissionDetail
             ) {
-                if !authorization.isTrusted {
+                switch authorization.status {
+                case .granted:
+                    EmptyView()
+                case .needsRelaunch:
+                    Button(L10n.text("重新打开 Dukou")) { authorization.relaunch() }
+                        .buttonStyle(GhostButtonStyle())
+                case .partial:
+                    Button(L10n.text("开启完整权限")) { authorization.guideIfNeeded() }
+                        .buttonStyle(GhostButtonStyle())
+                case .notTrusted:
                     Button(L10n.text("引导授权")) { authorization.guideIfNeeded() }
                         .buttonStyle(GhostButtonStyle())
                 }
@@ -511,15 +531,22 @@ private struct ShelfArt: View {
 }
 
 /// The pitfall of this particular permission, said once, beside the row that
-/// asks for it: macOS never prompts for Accessibility, so a user waiting for a
-/// dialog waits forever.
+/// asks for it: macOS never prompts for Accessibility, and from macOS 27.3 on
+/// it uses the 4-step System & App Protection Override sheet instead of dragging
+/// into a toggle list.
 private struct PermissionArt: View {
+    let usesOverridePage: Bool
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Image(systemName: "hand.raised.slash")
+            Image(systemName: usesOverridePage ? "checkmark.shield" : "hand.raised.slash")
                 .font(.system(size: 20, weight: .medium))
                 .foregroundStyle(Theme.accent)
-            Text(L10n.text("辅助功能不会弹系统授权框，需要把 Dukou 拖进列表；授权后立即生效，不必重启。"))
+            Text(
+                usesOverridePage
+                    ? L10n.text("在「系统与App保护覆盖」中点「+」，从「最近请求」里添加 Dukou 并开启「覆盖系统保护」；授权后如未立即生效，重新打开 Dukou 即可。")
+                    : L10n.text("辅助功能不会弹系统授权框，需要把 Dukou 拖进列表；授权后立即生效，不必重启。")
+            )
                 .font(.system(size: 13))
                 .foregroundStyle(Theme.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)

@@ -255,6 +255,7 @@
 "微信消息列表尚未稳定。请等待加载完成后重试。" = "The WeChat message list has not settled. Wait for loading to finish, then try again.";
 "微信显示的消息中有渡口读不出的条目，重试也不会好转，已停止。请把 ~/Library/Logs/Dukou/WeChat/latest.json 附到 GitHub 反馈中。" = "Dukou cannot read some of the messages WeChat is showing, and retrying will not help, so it stopped. Attach ~/Library/Logs/Dukou/WeChat/latest.json to a GitHub issue.";
 "右键这一批的起点消息和它相邻的消息，微信都没有弹出“多选”，已停止。请把 ~/Library/Logs/Dukou/WeChat/latest.json 附到 GitHub 反馈中。" = "Right-clicking the first message of this batch, or the messages beside it, never brought up WeChat’s “多选”, so Dukou stopped. Attach ~/Library/Logs/Dukou/WeChat/latest.json to a GitHub issue.";
+"微信窗口有一部分超出了屏幕边缘，无法右键点击消息，已停止。请把微信窗口完整移回屏幕内后重试。" = "Part of the WeChat window is off-screen, so Dukou cannot right-click its messages. Move the WeChat window fully onto the screen and try again.";
 "一条系统通知挡住了微信，已停止。请关掉通知后重试。" = "A system notification is covering WeChat, so Dukou stopped. Dismiss the notification and retry.";
 "没能找回上次中断的位置，可能这期间聊天记录有变动。请从头重新导出，之前已导出的文件仍保留在暂存架。" = "Couldn’t find where the last run stopped; the chat may have changed since. Export again from the newest message; the files already exported are still on the shelf.";
 "正在定位上次中断的位置 · 已数过 %d 条" = "Finding where the last run stopped · %d messages counted";
@@ -389,3 +390,28 @@
 "正在等待微信导出…" = "Waiting for WeChat to export…";
 "微信的《功能使用须知》没有被接受，所以没有导出任何内容。需要导出时请重新执行，并在微信里选择“确定”。" = "WeChat's Feature Usage Guidelines were not accepted, so nothing was exported. To export, run it again and choose OK in WeChat.";
 "macOS 只允许 Dukou 控制个别应用，这样它能读到微信，但它的鼠标点击会被系统丢弃，所以没有开始。完整权限在「系统设置 › 隐私与安全性 › 系统与App保护覆盖」，是否开启请自行决定。" = "macOS lets Dukou control chosen apps only. It can read WeChat that way, but its mouse clicks are dropped, so nothing was started. Full access is in System Settings › Privacy & Security › System & App Protection Override; whether to turn it on is your decision.";
+
+/* macOS 27.3+ Accessibility / System & App Protection Override */
+"系统与App保护覆盖" = "System & App Protection Override";
+"macOS 只允许 Dukou 控制个别应用，没法代你按 ⌘V。请在「系统与App保护覆盖」中开启完整权限。" = "macOS lets Dukou control chosen apps only, so it cannot press ⌘V for you. Turn on full access in System & App Protection Override.";
+"权限已开启，需要重新打开 Dukou 后才能继续。" = "Permission is granted. Reopen Dukou to continue.";
+"点「+」，在「最近请求」里选「Dukou」" = "Click “+”, then choose Dukou under “Recently Requested”";
+"点左边的「覆盖系统保护」" = "Click “Override System Protections” on the left";
+"往下滚，每项都点「好」，再点「允许系统与App保护覆盖」" = "Scroll down, click OK on every item, then click “Allow System & App Protection Override”";
+"用触控 ID 或登录密码确认" = "Confirm with Touch ID or your login password";
+"权限已开启，需要重新打开 Dukou 生效。" = "Permission is granted. Reopen Dukou for it to take effect.";
+"重新打开 Dukou" = "Reopen Dukou";
+"权限已开启，重新打开 Dukou 后即可自动粘贴；路径已在剪贴板，去 %@ 按 ⌘V 就行。" = "Permission is granted — reopen Dukou for auto-paste. The paths are on the clipboard; press ⌘V in %@.";
+"权限已开启，重新打开 Dukou 后即可自动粘贴；文件已在剪贴板，去 %@ 按 ⌘V 就行。" = "Permission is granted — reopen Dukou for auto-paste. The files are on the clipboard; press ⌘V in %@.";
+"仅允许控制个别应用，路径已在剪贴板，去 %@ 按 ⌘V 就行。" = "Only chosen-app control is enabled. The paths are on the clipboard; press ⌘V in %@.";
+"仅允许控制个别应用，文件已在剪贴板，去 %@ 按 ⌘V 就行。" = "Only chosen-app control is enabled. The files are on the clipboard; press ⌘V in %@.";
+"开启完整权限" = "Enable Full Access";
+"权限不完整" = "Partial Access";
+"需重新打开" = "Reopen Needed";
+"当前只允许控制个别应用，自动粘贴和快捷转发的鼠标点击会被系统拦截，需要开启「覆盖系统保护」。" = "Only chosen-app control is allowed, so auto-paste and quick-forward clicks are blocked. Turn on “Override System Protections”.";
+"权限已开启，重新打开 Dukou 后即可生效。" = "Permission is granted. Reopen Dukou to activate it.";
+"微信转发需要「%@」权限。" = "WeChat forwarding requires “%@” access.";
+"朋友圈转发需要「%@」权限。" = "Moments forwarding requires “%@” access.";
+"macOS 仅允许 Dukou 控制个别应用，无法点击微信。请在「系统与App保护覆盖」中开启完整权限。" = "macOS lets Dukou control chosen apps only, so it cannot click WeChat. Turn on full access in System & App Protection Override.";
+"权限已开启，重新打开 Dukou 后即可使用。" = "Permission is granted. Reopen Dukou to use this feature.";
+"在「系统与App保护覆盖」中点「+」，从「最近请求」里添加 Dukou 并开启「覆盖系统保护」；授权后如未立即生效，重新打开 Dukou 即可。" = "In System & App Protection Override, click “+”, pick Dukou under “Recently Requested”, and turn on “Override System Protections”. Reopen Dukou if it does not take effect immediately.";

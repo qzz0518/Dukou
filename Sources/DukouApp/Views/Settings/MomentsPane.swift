@@ -9,11 +9,11 @@ struct MomentsPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xl) {
-            if !authorization.isTrusted {
-                Notice(text: L10n.text("朋友圈转发需要辅助功能权限。"), tone: .warn) {
-                    Button(L10n.text("开启权限")) { authorization.guideIfNeeded() }.buttonStyle(SettingsActionButtonStyle())
-                }
-            }
+            AccessibilityPermissionNotice(
+                authorization: authorization,
+                legacyMissing: L10n.text("朋友圈转发需要辅助功能权限。"),
+                overrideMissing: L10n.format("朋友圈转发需要「%@」权限。", authorization.pageName)
+            )
             WeChatInterfaceNotice(authorization: authorization)
 
             SettingsSection(title: L10n.text("转发内容"), systemImage: "photo.on.rectangle.angled", spacing: Space.m) {

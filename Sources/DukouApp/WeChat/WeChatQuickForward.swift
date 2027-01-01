@@ -169,7 +169,7 @@ final class WeChatQuickForward: ObservableObject {
     func readCurrentChat() {
         guard !isBusy, !isReadingChat, !otherAutomationIsBusy() else { return }
         authorization.refresh()
-        guard authorization.isTrusted else { authorization.guideIfNeeded(); return }
+        guard authorization.canRead else { authorization.guideIfNeeded(); return }
         isReadingChat = true; error = nil
         Task {
             defer { isReadingChat = false }

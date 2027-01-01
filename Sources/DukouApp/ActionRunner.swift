@@ -186,7 +186,34 @@ final class ActionRunner {
         writePasteboard(plan)
 
         authorization.refresh()
-        guard authorization.isTrusted else {
+        switch authorization.status {
+        case .granted:
+            break
+        case .needsRelaunch:
+            fallBack(
+                arrival,
+                message: pathOnly
+                    ? L10n.format("权限已开启，重新打开 Dukou 后即可自动粘贴；路径已在剪贴板，去 %@ 按 ⌘V 就行。", name)
+                    : L10n.format("权限已开启，重新打开 Dukou 后即可自动粘贴；文件已在剪贴板，去 %@ 按 ⌘V 就行。", name),
+                action: ToastPresenter.Action(title: L10n.text("重新打开 Dukou")) { [weak authorization] in
+                    authorization?.relaunch()
+                },
+                plan: plan
+            )
+            return
+        case .partial:
+            fallBack(
+                arrival,
+                message: pathOnly
+                    ? L10n.format("仅允许控制个别应用，路径已在剪贴板，去 %@ 按 ⌘V 就行。", name)
+                    : L10n.format("仅允许控制个别应用，文件已在剪贴板，去 %@ 按 ⌘V 就行。", name),
+                action: ToastPresenter.Action(title: L10n.text("开启完整权限")) { [weak authorization] in
+                    authorization?.guideIfNeeded()
+                },
+                plan: plan
+            )
+            return
+        case .notTrusted:
             // Nothing was lost: the files are on the clipboard, so the user is
             // one ⌘V away while they decide about the permission.
             fallBack(

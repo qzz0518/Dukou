@@ -85,7 +85,7 @@ Download the latest `Dukou-*.dmg` from [Releases](https://github.com/qzz0518/Duk
 ### First run
 
 1. Open Dukou. A four-step guide walks you through switching on the entries you want. Codex and Claude (when installed) and every app you add are on by default; Stash in Dukou and Copy to Clipboard are yours to switch on.
-2. Grant Accessibility if you want automated pasting. Skipping is fine; Dukou guides you again the first time a forward fails.
+2. Grant Accessibility if you want automated pasting or quick forward (on macOS 27.3 or later, open **System & App Protection Override**, click `+`, choose Dukou under **Recently Requested**, and enable **Override System Protections**). Skipping is fine; Dukou guides you again the first time a forward fails.
 3. In WeChat, select messages → Merge Forward → Other Apps → pick the entry.
 
 ## Known issue
