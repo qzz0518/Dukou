@@ -182,7 +182,7 @@ public enum WeChatExportArchive {
     /// Like Moments without its media: the TXT is untouched and only the files
     /// leave. A file takes the kind of the marker on the line naming it, else
     /// its extension; a file any line sends as `[文件]` is never an image or a video.
-    private static func removeMedia(images: Bool, videos: Bool, from paths: [String], named transcript: WeChatNativeArchive.Transcript?,
+    static func removeMedia(images: Bool, videos: Bool, from paths: [String], named transcript: WeChatNativeArchive.Transcript?,
                                     in folder: URL, checkCancellation: () throws -> Void) throws -> [String] {
         let candidates = paths.filter { $0 != transcript?.path }
         let available = Set(candidates)
@@ -211,7 +211,7 @@ public enum WeChatExportArchive {
         return remaining
     }
 
-    private static func source(_ batch: ReadyBatch) throws -> (ReadyItem, Data) {
+    static func source(_ batch: ReadyBatch) throws -> (ReadyItem, Data) {
         guard batch.items.count == 1, let item = batch.items.first, item.url.pathExtension.lowercased() == "zip",
               item.url.resolvingSymlinksInPath().path.hasPrefix(batch.directory.resolvingSymlinksInPath().path + "/") else {
             throw WeChatReadError.invalidTranscript

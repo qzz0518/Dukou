@@ -10,31 +10,31 @@ enum WeChatHTMLPreview {
         let paths: [String]
     }
 
-    struct Attachment: Encodable {
+    struct Attachment: Codable {
         let name: String
         let href: String
         let kind: String
     }
 
-    struct Part: Encodable {
+    struct Part: Codable {
         var text: String? = nil
         var file: Attachment? = nil
     }
 
-    struct Message: Encodable {
+    struct Message: Codable {
         let sender: String
         let day: String
         let time: String
         let parts: [Part]
     }
 
-    struct Supplement: Encodable {
+    struct Supplement: Codable {
         let title: String
         let text: String?
         let files: [Attachment]
     }
 
-    struct Document: Encodable {
+    struct Document: Codable {
         let chat: String
         let messages: [Message]
         let supplements: [Supplement]
@@ -44,6 +44,19 @@ enum WeChatHTMLPreview {
 
     static func render(chat: String, batches: [Batch], selfSender: String? = nil, timeZone: TimeZone = .current,
                        checkCancellation: () throws -> Void = {}) throws -> String {
+        try page(document(chat: chat, batches: batches, selfSender: selfSender, timeZone: timeZone, checkCancellation: checkCancellation),
+                 checkCancellation: checkCancellation)
+    }
+
+    /// What a page written earlier holds, to add to it.
+    static func document(in page: String) -> Document? {
+        guard let open = page.range(of: #"<script id="chat-data" type="application/json">"#),
+              let close = page.range(of: "</script>", range: open.upperBound..<page.endIndex) else { return nil }
+        return try? JSONDecoder().decode(Document.self, from: Data(page[open.upperBound..<close.lowerBound].utf8))
+    }
+
+    static func document(chat: String, batches: [Batch], numbered: Int = 1, selfSender: String? = nil, timeZone: TimeZone = .current,
+                         checkCancellation: () throws -> Void = {}) throws -> Document {
         let day = DateFormatter(), time = DateFormatter()
         for formatter in [day, time] {
             formatter.calendar = Calendar(identifier: .gregorian)
@@ -88,11 +101,11 @@ enum WeChatHTMLPreview {
                 }
                 let unused = batch.paths.filter { !used.contains($0) }.compactMap { files[$0] }
                 if !unused.isEmpty {
-                    supplements.append(Supplement(title: "第 \(index + 1) 批 · 其他附件", text: nil, files: unused))
+                    supplements.append(Supplement(title: "第 \(index + numbered) 批 · 其他附件", text: nil, files: unused))
                 }
             } else {
                 unparsedBatches += 1
-                supplements.append(Supplement(title: "第 \(index + 1) 批 · 原始记录（未识别时间）",
+                supplements.append(Supplement(title: "第 \(index + numbered) 批 · 原始记录（未识别时间）",
                                                text: batch.transcript?.body, files: batch.paths.compactMap { files[$0] }))
             }
         }
@@ -103,8 +116,12 @@ enum WeChatHTMLPreview {
         let defaultSelfSender = selfSender.flatMap { candidate in
             !candidate.isEmpty && timeline.contains(where: { $0.message.sender == candidate }) ? candidate : nil
         }
-        let document = Document(chat: chat, messages: timeline.map(\.message), supplements: supplements,
-                                unparsedBatches: unparsedBatches, defaultSelfSender: defaultSelfSender)
+        return Document(chat: chat, messages: timeline.map(\.message), supplements: supplements,
+                        unparsedBatches: unparsedBatches, defaultSelfSender: defaultSelfSender)
+    }
+
+    static func page(_ document: Document, checkCancellation: () throws -> Void = {}) throws -> String {
+        let chat = document.chat
         let encoded = try JSONEncoder().encode(document)
         // Escape HTML raw-text terminators, including mixed-case </script>.
         // Escaping quotes as HTML entities would corrupt this JSON data block.

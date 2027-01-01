@@ -389,3 +389,12 @@
 "正在等待微信导出…" = "Waiting for WeChat to export…";
 "微信的《功能使用须知》没有被接受，所以没有导出任何内容。需要导出时请重新执行，并在微信里选择“确定”。" = "WeChat's Feature Usage Guidelines were not accepted, so nothing was exported. To export, run it again and choose OK in WeChat.";
 "macOS 只允许 Dukou 控制个别应用，这样它能读到微信，但它的鼠标点击会被系统丢弃，所以没有开始。完整权限在「系统设置 › 隐私与安全性 › 系统与App保护覆盖」，是否开启请自行决定。" = "macOS lets Dukou control chosen apps only. It can read WeChat that way, but its mouse clicks are dropped, so nothing was started. Full access is in System Settings › Privacy & Security › System & App Protection Override; whether to turn it on is your decision.";
+"上次导出后的新消息" = "New since last export";
+"请在下方选择文件夹，格式选 Markdown 文件夹。" = "Choose a folder below, with Markdown folder as the format.";
+"所选文件夹里没有这个群聊的 Markdown 笔记。请选择上次保存的位置，或先导出一次。" = "No Markdown note of this chat in the chosen folder. Choose where the last one was saved, or export once first.";
+"将加入 %@，现有 %d 条消息，到 %@ 为止。" = "Adds to “%@”, which has %d messages up to %@.";
+"在所选文件夹里没有找到这个群聊的 Markdown 笔记。" = "No Markdown note of this chat was found in the chosen folder.";
+"没有找到上次导出结束的位置，笔记没有改动。" = "Could not find where the last export ended. The note was not changed.";
+"%@ 已是最新，没有新消息" = "%@ is up to date, no new messages";
+"已把 %d 条新消息加入 %@" = "Added %d new messages to %@";
+"上次之后" = "New since last";

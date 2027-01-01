@@ -689,6 +689,23 @@ extension WeChatForwardTests {
         }
     }
 
+    func testNewSinceTheLastExportNeedsAFolderButNoCount() throws {
+        let range = WeChatForwardRange(unit: .sinceLast, value: 0)
+        XCTAssertTrue(range.isAvailableForAutomation)
+        XCTAssertNil(range.estimatedTimeTitle)
+        XCTAssertNil(range.start(at: Date()))
+        XCTAssertTrue(WeChatForwardPreset(chat: "Ann", range: range).requiresFolder)
+        XCTAssertFalse(WeChatForwardPreset(chat: "Ann", range: range).recommendsMergingArchives)
+        XCTAssertEqual(try JSONDecoder().decode(WeChatForwardRange.self, from: JSONEncoder().encode(range)), range)
+        // It starts over: what is new is only known from the note.
+        let stopped = WeChatForwardInterruption(chat: "Ann", exported: 100, newest: [], batches: ["a"], counts: [100], allMessages: true)
+        XCTAssertFalse(stopped.canResume(range))
+        let counted = WeChatForwardInterruption(chat: "Ann", exported: 100, newest: [], batches: ["a"], counts: [100])
+        XCTAssertFalse(counted.canResume(.init(unit: .sinceLast, value: 300)))
+        XCTAssertTrue(counted.canResume(.init(value: 300)))
+        XCTAssertTrue(stopped.canResume(.init(unit: .all)))
+    }
+
     /// Unread, every message of an English export went undated into one block.
     func testTranscriptOfAnEnglishWeChatIsRead() throws {
         let zone = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))

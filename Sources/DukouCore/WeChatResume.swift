@@ -37,7 +37,7 @@ public struct WeChatForwardInterruption: Codable, Hashable, Sendable {
             return allMessages == true && exported.isMultiple(of: 100) &&
                 batches.count == exported / 100 && counts.count == batches.count
         }
-        return allMessages != true && range.value > exported
+        return range.unit == .messages && allMessages != true && range.value > exported
     }
 
     public init(chat: String, exported: Int, newest: [WeChatMessageMark], batches: [String], counts: [Int], at: Date = Date(), allMessages: Bool? = nil) {

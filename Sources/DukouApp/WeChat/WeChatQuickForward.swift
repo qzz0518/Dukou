@@ -16,6 +16,8 @@ final class WeChatQuickForward: ObservableObject {
     @Published private(set) var elapsedSeconds: Double?
     /// The last run that stopped partway, while it can still be continued.
     @Published private(set) var interrupted: WeChatForwardInterruption?
+    /// The note new messages would be added to, see `findNote`.
+    @Published private(set) var note: WeChatNote?
 
     private static let key = "wechatQuickForward.v1"
     private static let worker = DispatchQueue(label: "dev.dukou.wechat.accessibility", qos: .userInitiated)
@@ -62,6 +64,8 @@ final class WeChatQuickForward: ObservableObject {
     var canRun: Bool {
         !isBusy && !isReadingChat && !otherAutomationIsBusy() && !WeChatForwardPreset.normalizedChat(draft.chat).isEmpty && draft.range.isAvailableForAutomation &&
         (!draft.requiresFolder || draft.destinationFolder != nil) &&
+        // Only a Markdown note can be added to; a ZIP is finished when it is made.
+        (draft.range.unit != .sinceLast || draft.savesMarkdown) &&
         (draft.destinationFolder.map(\.isFileURL) ?? applications.contains { $0.id == draft.targetBundleIdentifier })
     }
     /// The message a continued run starts from: shown while the chat in the
@@ -139,6 +143,24 @@ final class WeChatQuickForward: ObservableObject {
         guard !isBusy else { return }
         draft.range.value = Int(WeChatForwardRange.digits(text)) ?? 0
     }
+    /// Markdown comes with it: it is the only format that can be added to.
+    func setUnit(_ unit: WeChatRangeUnit) {
+        guard !isBusy else { return }
+        draft.range.unit = unit
+        if unit == .sinceLast { draft.markdown = true }
+        error = nil
+    }
+
+    /// Looks for the note a run for new messages would add to, so the form
+    /// can name it before anything is started.
+    func findNote() async {
+        let chat = WeChatForwardPreset.normalizedChat(draft.chat)
+        guard draft.range.unit == .sinceLast, !chat.isEmpty, let folder = draft.destinationFolder else { note = nil; return }
+        let found = await Task.detached { WeChatNote.latest(chat: chat, in: folder) }.value
+        guard !Task.isCancelled else { return }
+        note = found
+    }
+
     func useMessageCount() {
         guard !isBusy else { return }
         draft.range = .init(unit: .messages, value: 100)
@@ -201,7 +223,7 @@ final class WeChatQuickForward: ObservableObject {
     func start(_ saved: WeChatForwardPreset? = nil, resuming: Bool = false) {
         guard !isBusy, !isReadingChat, !otherAutomationIsBusy() else { return }
         if let saved { draft = saved }
-        guard draft.range.unit == .messages || draft.range.unit == .all else {
+        guard draft.range.unit == .messages || draft.range.unit.isOpenEnded else {
             status = nil
             error = WeChatAutomationError.timeRangeUnavailable.localizedDescription
             return
@@ -261,6 +283,60 @@ final class WeChatQuickForward: ObservableObject {
         }
     }
 
+    /// Exports back to where the chat's note ends and adds what is new to it.
+    private func updateNote(_ preset: WeChatForwardPreset, inbox: Inbox, requestedAt: Date, extensionURL: URL, token: WeChatCancellation) async throws {
+        guard let folder = preset.destinationFolder else { throw WeChatNote.Failure.notFound }
+        let hud = self.hud
+        let (note, added, received): (WeChatNote, Int, [ReadyBatch]) = try await withCheckedThrowingContinuation { continuation in
+            Self.worker.async {
+                continuation.resume(with: Result {
+                    let scoped = folder.startAccessingSecurityScopedResource()
+                    defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
+                    guard let note = WeChatNote.latest(chat: preset.chat, in: folder) else { throw WeChatNote.Failure.notFound }
+                    try QuickForwardFolderDelivery.validateFolder(note.folder)
+                    let reader = InboxReader(inbox: inbox)
+                    let engine = try WeChatAccessibility(chat: preset.chat, cancellation: token, progress: { [weak self] message in
+                        DispatchQueue.main.async { self?.status = message }
+                    }, makeRoom: { point in
+                        DispatchQueue.main.sync { MainActor.assumeIsolated { hud.stepAside(from: point) } }
+                    })
+                    var records: [WeChatTranscriptRecord] = []
+                    let directories = try engine.capture(range: preset.range, ready: inbox.ready, shelfExtension: extensionURL, enough: { directory in
+                        guard let batch = reader.batch(at: directory) else { throw WeChatAutomationError.invalidArchive }
+                        records = WeChatNote.records(of: [batch]) + records
+                        if note.covered(in: records) != nil { return true }
+                        // Older than the end and still not seen: no use going
+                        // through the rest of the chat for it.
+                        guard !note.isPassed(by: records) else { throw WeChatNote.Failure.endNotFound }
+                        return false
+                    }).directories
+                    let batches = directories.reversed().compactMap { reader.batch(at: $0) }
+                    guard batches.count == directories.count else { throw WeChatAutomationError.invalidArchive }
+                    try token.check()
+                    let added = try note.update(with: batches, saveImages: preset.saveImages, saveVideos: preset.saveVideos,
+                                                exportedAt: requestedAt, checkCancellation: token.check)
+                    return (note, added, batches)
+                })
+            }
+        }
+        // The note has them. What came in along the way is not for the shelf.
+        let reader = InboxReader(inbox: inbox)
+        for batch in received {
+            try? reader.markConsumed(itemIDs: Set(batch.items.map(\.id)), in: batch.id)
+            try? reader.recordOutcome(BatchOutcome(kind: .delivered, at: Date()), targetName: note.folder.path, for: batch.id)
+            try? reader.recordChatName(preset.chat, for: batch.id)
+        }
+        stored.recordSuccess(preset)
+        recent = stored.recent
+        draft = stored.draft
+        persist()
+        await findNote()
+        status = added == 0
+            ? L10n.format("%@ 已是最新，没有新消息", note.file.lastPathComponent)
+            : L10n.format("已把 %d 条新消息加入 %@", added, note.file.lastPathComponent)
+        if added > 0 { NSWorkspace.shared.activateFileViewerSelecting([note.file]) }
+    }
+
     private func run(_ preset: WeChatForwardPreset, targetPID: pid_t?, requestedAt: Date, token: WeChatCancellation, resuming: Bool) async {
         let started = ProcessInfo.processInfo.systemUptime
         var deferredIntake = false
@@ -303,6 +379,10 @@ final class WeChatQuickForward: ObservableObject {
             shelf.suspendPresentation()
             deferredIntake = true
             let hud = self.hud
+            if preset.range.unit == .sinceLast {
+                try await updateNote(preset, inbox: inbox, requestedAt: requestedAt, extensionURL: extensionURL, token: token)
+                return
+            }
             let capture: WeChatCapture = try await withCheckedThrowingContinuation { continuation in
                 Self.worker.async {
                     continuation.resume(with: Result {

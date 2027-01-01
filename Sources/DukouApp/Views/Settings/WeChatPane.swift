@@ -33,13 +33,14 @@ struct WeChatPane: View {
                 }
                 FormRow(L10n.text("范围")) {
                     VStack(alignment: .leading, spacing: Space.s) {
-                        if forward.draft.range.unit == .messages || forward.draft.range.unit == .all {
+                        if forward.draft.range.unit == .messages || forward.draft.range.unit.isOpenEnded {
                             SettingsChoiceStrip(
                                 title: L10n.text("范围"),
-                                selection: $forward.draft.range.unit,
+                                selection: Binding(get: { forward.draft.range.unit }, set: forward.setUnit),
                                 choices: [
                                     .init(id: .messages, title: L10n.text("按条数"), symbol: "list.number"),
                                     .init(id: .all, title: WeChatRangeUnit.all.title, symbol: "text.bubble"),
+                                    .init(id: .sinceLast, title: L10n.text("上次之后"), symbol: "clock.arrow.circlepath"),
                                 ]
                             )
                             .accessibilityIdentifier("wechat.range")
@@ -48,6 +49,11 @@ struct WeChatPane: View {
                             Text(L10n.text("从最新消息往前分批保存到文件夹，仅包括这台 Mac 上微信能加载并转发的记录。"))
                                 .font(Typo.paneCaption).foregroundStyle(Theme.inkSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
+                        } else if forward.draft.range.unit == .sinceLast {
+                            Text(noteMessage)
+                                .font(Typo.paneCaption).foregroundStyle(forward.note == nil ? Theme.warning : Theme.inkSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("wechat.note")
                         } else {
                             HStack(spacing: Space.s) {
                                 Text(L10n.text("最近")).font(Typo.paneBody)
@@ -120,7 +126,7 @@ struct WeChatPane: View {
                             // WeChat exports a hundred messages at a time, so up
                             // to that there is one ZIP and nothing to merge; and
                             // a Markdown note is one note whatever this says.
-                            if forward.draft.range.unit == .all || forward.draft.range.value > 100, !forward.draft.savesMarkdown {
+                            if forward.draft.range.unit == .all || (forward.draft.range.unit == .messages && forward.draft.range.value > 100), !forward.draft.savesMarkdown {
                                 Toggle(L10n.text("合并为一个 ZIP"), isOn: $forward.draft.mergeArchives)
                                     .accessibilityIdentifier("wechat.mergeArchives")
                             }
@@ -185,6 +191,13 @@ struct WeChatPane: View {
             }
         }
         .onAppear { forward.refreshApplications() }
+        .task(id: [forward.draft.chat, forward.draft.destinationFolder?.path ?? "", forward.draft.range.unit.rawValue]) { await forward.findNote() }
+    }
+
+    private var noteMessage: String {
+        guard forward.draft.savesMarkdown else { return L10n.text("请在下方选择文件夹，格式选 Markdown 文件夹。") }
+        guard let note = forward.note else { return L10n.text("所选文件夹里没有这个群聊的 Markdown 笔记。请选择上次保存的位置，或先导出一次。") }
+        return L10n.format("将加入 %@，现有 %d 条消息，到 %@ 为止。", note.folder.lastPathComponent, note.messages, note.end)
     }
 
     private var rangeValidationMessage: String {

@@ -2,6 +2,11 @@ import Foundation
 
 public enum WeChatRangeUnit: String, Codable, CaseIterable, Sendable {
     case hours, days, messages, all
+    /// Back to where a note saved earlier ends, which is then added to.
+    case sinceLast
+
+    /// Ends where the chat or the note does, not at a number.
+    public var isOpenEnded: Bool { self == .all || self == .sinceLast }
 
     public var title: String {
         switch self {
@@ -9,6 +14,7 @@ public enum WeChatRangeUnit: String, Codable, CaseIterable, Sendable {
         case .days: L10n.text("天")
         case .messages: L10n.text("条消息")
         case .all: L10n.text("全部可转发消息")
+        case .sinceLast: L10n.text("上次导出后的新消息")
         }
     }
 
@@ -18,14 +24,14 @@ public enum WeChatRangeUnit: String, Codable, CaseIterable, Sendable {
         switch self {
         case .hours: 720
         case .days: 30
-        case .messages, .all: .max
+        case .messages, .all, .sinceLast: .max
         }
     }
 }
 
 public struct WeChatForwardRange: Codable, Hashable, Sendable {
     public var unit: WeChatRangeUnit
-    /// The last entered count is retained while .all is selected, but never limits it.
+    /// The last entered count is retained while an open-ended unit is selected, but never limits it.
     public var value: Int
 
     public init(unit: WeChatRangeUnit = .messages, value: Int = 100) {
@@ -33,7 +39,7 @@ public struct WeChatForwardRange: Codable, Hashable, Sendable {
         self.value = value
     }
 
-    public var isValid: Bool { unit == .all || (value > 0 && value <= unit.maximum) }
+    public var isValid: Bool { unit.isOpenEnded || (value > 0 && value <= unit.maximum) }
 
     /// What the amount field may hold, filtered as it is typed.
     ///
@@ -59,7 +65,7 @@ public struct WeChatForwardRange: Codable, Hashable, Sendable {
     }
 
     /// Time presets remain decodable, but must not start the unverified UI path.
-    public var isAvailableForAutomation: Bool { unit == .all || (unit == .messages && isValid) }
+    public var isAvailableForAutomation: Bool { unit.isOpenEnded || (unit == .messages && isValid) }
 
     /// Estimate at 100 messages per 5 seconds, rounded up to a whole second.
     /// Divide before rounding so even Int.max never overflows or loses precision.
@@ -90,7 +96,7 @@ public struct WeChatForwardRange: Codable, Hashable, Sendable {
         case .hours: L10n.format("最近 %d 小时", value)
         case .days: L10n.format("最近 %d 天", value)
         case .messages: L10n.format("最近 %@ 条消息", String(value))
-        case .all: unit.title
+        case .all, .sinceLast: unit.title
         }
     }
 
@@ -171,7 +177,7 @@ public struct WeChatForwardPreset: Codable, Hashable, Identifiable, Sendable {
     }
 
     /// A whole conversation must never be pasted into another application.
-    public var requiresFolder: Bool { range.unit == .all }
+    public var requiresFolder: Bool { range.unit.isOpenEnded }
 
     /// Only a folder can take an unpacked note.
     public var savesMarkdown: Bool { markdown && destinationFolder != nil }
@@ -234,11 +240,20 @@ public struct WeChatTranscriptRecord: Equatable, Sendable {
     public let date: Date
     public let text: String
 
-    public static func parse(_ body: String, timeZone: TimeZone = .current) throws -> [Self] {
-        let body = body.replacingOccurrences(of: "\r\n", with: "\n").trimmingCharacters(in: CharacterSet(charactersIn: "\u{feff}"))
+    static func normalized(_ body: String) -> String {
+        body.replacingOccurrences(of: "\r\n", with: "\n").trimmingCharacters(in: CharacterSet(charactersIn: "\u{feff}"))
+    }
+
+    /// Where each message begins in a normalised transcript.
+    static func heads(in body: String) throws -> [NSTextCheckingResult] {
         // 2026年9月8日 09:10 with WeChat in Chinese, 2026-9-8 09:10 in English.
         let regex = try NSRegularExpression(pattern: #"(?m)^·([^\n]+)\n(\d{4}年\d{1,2}月\d{1,2}日 \d{2}:\d{2}|\d{4}-\d{1,2}-\d{1,2} \d{2}:\d{2})\n"#)
-        let matches = regex.matches(in: body, range: NSRange(body.startIndex..., in: body))
+        return regex.matches(in: body, range: NSRange(body.startIndex..., in: body))
+    }
+
+    public static func parse(_ body: String, timeZone: TimeZone = .current) throws -> [Self] {
+        let body = normalized(body)
+        let matches = try heads(in: body)
         guard matches.first?.range.location == 0 else { throw WeChatReadError.invalidTranscript }
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .gregorian)
