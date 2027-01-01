@@ -19,13 +19,13 @@ public enum WeChatLabel: Sendable {
         case .selectToHere: ["选择到这里", "選擇到這裡", "Select"]
         case .selectionLimit: ["最多选择100条", "最多選擇100則", "Max. selection count: 100"]
         // 转发到其他应用 up to 4.1.13, 其他应用 from 4.1.15.
-        case .otherApps: ["其他应用", "转发到其他应用", "其他應用程式", "Another app", "Other apps"]
+        case .otherApps: ["其他应用", "转发到其他应用", "其他應用程式", "轉發到其他應用程式", "Another app", "Other apps"]
         case .chooseApp: ["选择电脑中的应用", "選擇電腦中的應用程式", "Select an App on Your Computer"]
         case .confirm: ["确定", "確定", "OK", "Confirm"]
         }
     }
 
-    /// Exact but for spacing and the way an ellipsis is written.
+    /// Exact but for spacing, letter case and the way an ellipsis is written.
     public func matches(_ text: String) -> Bool {
         // A label may gain an ellipsis (合并转发…), never lose one: 「Select...」
         // and 「Select」 are two different controls.
@@ -37,13 +37,13 @@ public enum WeChatLabel: Sendable {
     /// itself 微信 or WeChat depending on the account, in every language.
     public static func isLeavingPrompt(_ text: String) -> Bool {
         let text = compact(text)
-        return ["即将离开微信", "即将离开WeChat", "即將離開微信", "即將離開WeChat", "LeavingWeixin", "LeavingWeChat"].contains(where: text.hasPrefix)
+        return ["即将离开微信", "即将离开WeChat", "即將離開微信", "即將離開WeChat", "LeavingWeixin", "LeavingWeChat"].map(compact).contains(where: text.hasPrefix)
     }
 
     /// The title of the terms WeChat asks an account to accept, once, before it
     /// hands a forward to another app. The user's to answer, never Dukou's.
     public static func isUsageNotice(_ text: String) -> Bool {
-        ["功能使用须知", "功能使用須知", "FeatureUsageGuidelines"].contains(compact(text))
+        ["功能使用须知", "功能使用須知", "FeatureUsageGuidelines"].map(compact).contains(compact(text))
     }
 
     /// The one sentence of the sheet WeChat puts up, once, after the terms:
@@ -54,6 +54,6 @@ public enum WeChatLabel: Sendable {
     }
 
     public static func compact(_ text: String) -> String {
-        text.filter { !$0.isWhitespace }.replacingOccurrences(of: "…", with: "...")
+        text.filter { !$0.isWhitespace }.replacingOccurrences(of: "…", with: "...").lowercased()
     }
 }

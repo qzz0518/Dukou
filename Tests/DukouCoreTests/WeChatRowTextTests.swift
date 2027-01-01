@@ -64,9 +64,14 @@ final class WeChatRowTextTests: XCTestCase {
     }
 
     func testAnExactReadingWinsOverAGrownOne() throws {
-        var view = WeChatViewport(rows: [row("x", 100), row("ok", 200), row("x", 300)], anchorIndex: 1)
-        try view.resume([row("x", 50), row("ok", 150), row("x", 250)])
-        XCTAssertEqual(view.index(of: 0), 1)
+        // Both base = 1 (growing "ok" -> "ok then", exact = 1) and base = -1
+        // (matching "ok then" verbatim, exact = 2) overlap by 2 rows; the exact
+        // match must win even though base = 1 is closer to firstOrdinal.
+        var view = WeChatViewport(rows: [row("ok", 100), row("c", 157), row("ok then", 214, 136), row("c", 350)], anchorIndex: 1)
+        try view.resume([row("ok then", 100, 136), row("c", 236)])
+        XCTAssertEqual(view.firstOrdinal, -1)
+        XCTAssertEqual(view.index(of: -1), 0)
+        XCTAssertNil(view.index(of: 0))
     }
 
     func testAWalkGoesOnWhenTheRowBelowIsTranslated() {

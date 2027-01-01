@@ -22,6 +22,12 @@ final class WeChatLabelTests: XCTestCase {
         XCTAssertTrue(WeChatLabel.selectionLimit.matches("Max. selection count: 100"))
     }
 
+    func testOtherAppsMatchesAllVersionsAndOcrCasing() {
+        for text in ["其他应用", "转发到其他应用", "其他應用程式", "轉發到其他應用程式", "Another app", "Another App", "Other apps", "Other Apps"] {
+            XCTAssertTrue(WeChatLabel.otherApps.matches(text), text)
+        }
+    }
+
     /// The app calls itself WeChat for some accounts, in Chinese as well.
     func testTheLeavingPromptIsRecognisedUnderBothNames() {
         for text in ["即将离开微信，打开其他应用", "即将离开WeChat，打开其他应用", "即將離開 WeChat，開啟其他應用程式。",

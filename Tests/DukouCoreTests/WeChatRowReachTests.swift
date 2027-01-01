@@ -22,6 +22,16 @@ final class WeChatRowReachTests: XCTestCase {
         XCTAssertEqual(reach(867, 57), .below)
     }
 
+    /// Full-history export can land on a flush-top first message with no
+    /// separator above it; with `inset: 0` that row is already reachable.
+    func testFlushTopRowIsReachableWithoutTopInset() {
+        let flush = CGRect(x: 867, y: list.minY, width: 631, height: 57)
+        let clipped = CGRect(x: 867, y: list.minY - 1, width: 631, height: 57)
+        XCTAssertEqual(WeChatRowReach.of(row: flush, in: list), .above)
+        XCTAssertEqual(WeChatRowReach.of(row: flush, in: list, inset: 0), .reachable)
+        XCTAssertEqual(WeChatRowReach.of(row: clipped, in: list, inset: 0), .above)
+    }
+
     /// Whatever is off the edge is never sent further off it.
     func testDirectionAlwaysLeadsTowardsReach() {
         for height in stride(from: CGFloat(41), through: 2000, by: 37) {
