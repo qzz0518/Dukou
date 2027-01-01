@@ -204,6 +204,7 @@ final class WeChatAccessibility {
     private var prefetchSeconds = 0.0
     private var prefetchRows = 0
     private var prefetchLoaded = 0
+    private var prefetchExhausted = false
     private var snapshots: [[String: Any]] = []
     private var unsettled: [String: Any]?
     private var notedOverlays: Set<String> = []
@@ -1576,6 +1577,7 @@ final class WeChatAccessibility {
         // by the user reading it — has nothing to fetch, and the pass costs
         // nothing beyond the count it just read.
         var loaded = loadedSlots(page.list.element)
+        prefetchExhausted = false
         // Home focuses the old first row. Once Qt prepends the next history
         // page, that same focused row moves to index N: N is the number of
         // added slots. This acknowledges loading without an End round trip.
@@ -1606,13 +1608,16 @@ final class WeChatAccessibility {
                     }
                     try pause(0.001)
                 } while clock() < loadingDeadline
-                guard added > 0 else { break }
+                guard added > 0 else {
+                    if clock() < deadline { prefetchExhausted = true }
+                    break
+                }
                 loaded += added
             }
             if homes > 0 {
                 page = try returnToLatest(from: try stablePage(timeout: 5))
                 loaded = loadedSlots(page.list.element)
-                steps.append(["kind": "prefetch-home", "keys": homes, "loaded": loaded])
+                steps.append(["kind": "prefetch-home", "keys": homes, "loaded": loaded, "exhausted": prefetchExhausted])
             }
             prefetchLoaded = loaded
             return page
@@ -1626,7 +1631,10 @@ final class WeChatAccessibility {
             page = try returnToLatest(from: page)
             let reached = loadedSlots(page.list.element)
             // A round that loaded nothing is at the start of the conversation.
-            guard reached > loaded else { break }
+            guard reached > loaded else {
+                if clock() < deadline { prefetchExhausted = true }
+                break
+            }
             loaded = reached
         }
         prefetchLoaded = loaded
@@ -1762,7 +1770,7 @@ final class WeChatAccessibility {
     /// bubble; non-message rows (timestamps/system notices) are not counted.
     /// Wait only until that particular key has changed focus, never a fixed
     /// gesture delay. Count message rows without interpreting their contents.
-    private func keyboardRange(from start: Page, limit: Int, endpointFocus: Bool, anchorFillsScreen: Bool, oldest: WeChatHistoryStart?) throws -> (Page, WeChatViewport, WeChatBatchRange)? {
+    private func keyboardRange(from start: Page, limit: Int, endpointFocus: Bool, anchorFillsScreen: Bool, oldest: WeChatHistoryStart?, allowPartialAtStart: Bool = false) throws -> (Page, WeChatViewport, WeChatBatchRange)? {
         guard try focusList(start), var first = focusedNode() else { return nil }
         steps.append(["kind": "keyboard-setup", "focusID": first.id, "role": first.role,
                       "selected": first.selected,
@@ -1880,6 +1888,7 @@ final class WeChatAccessibility {
         guard first.selected, first.id == "chat_bubble_item_view", first.role == "AXCheckBox" else { return nil }
         phase = "keyboard-range"
         var previous = first
+        var lastBubble = first
         var walk = WeChatFocusWalk(from: focusReading(first))
         var count = 1, rebuilds = 0
         let deadline = clock() + 35
@@ -1907,31 +1916,72 @@ final class WeChatAccessibility {
             } else { atStart = false }
             return WeChatBatchRange.endpoint(messages: count, limit: limit, reachedStart: atStart)
         }
+        /// When `.sinceLast` walks back past the initial prefetch without a
+        /// pre-probed `oldest` and reaches row 0 with zero child growth, confirm
+        /// we sit on the true top of local history and finish the partial batch.
+        func confirmUnprobedHistoryStart() throws -> WCNode? {
+            guard allowPartialAtStart else { return nil }
+            var top = try stablePage()
+            guard (wcAttribute(top.list.element, kAXElementBusyAttribute) as? Bool) != true,
+                  var firstBubble = top.rows.first, CFEqual(firstBubble.element, lastBubble.element) else { return nil }
+            var edge = historyStart(at: firstBubble, in: top.list.children)
+            if edge == nil {
+                try scroll(top.list.element, delta: WeChatScrollStep.maximumDelta)
+                top = try stablePage()
+                guard (wcAttribute(top.list.element, kAXElementBusyAttribute) as? Bool) != true,
+                      let refreshed = top.rows.first, CFEqual(refreshed.element, lastBubble.element) else { return nil }
+                firstBubble = refreshed
+                edge = historyStart(at: firstBubble, in: top.list.children)
+            }
+            guard let edge, !edge.hasLoadPrompt else { return nil }
+            // If `Up` stepped onto a leading timestamp separator above the
+            // first bubble, step `Down` back onto `firstBubble` so focus pins
+            // to the batch endpoint bubble as usual.
+            if !CFEqual(previous.element, firstBubble.element) {
+                for _ in 0..<max(1, edge.separators.count) {
+                    if let focused = focusedNode(), CFEqual(focused.element, firstBubble.element) { break }
+                    try navigationKey(125)
+                    let downDeadline = clock() + 0.5
+                    while clock() < downDeadline {
+                        if let focused = focusedNode(), CFEqual(focused.element, firstBubble.element) { break }
+                        try pause(0.002)
+                    }
+                }
+            }
+            steps.append(["kind": "keyboard-unprobed-history-start", "messages": count, "separators": edge.separators.count])
+            return firstBubble
+        }
         var batch = try endpoint(first, in: alignPage.list.children)
         while batch == nil {
             guard clock() < deadline, keys < 600 else { throw WeChatAutomationError.selection }
             activeWalk = (walk.current, previous.element, count, keys)
+            var topOfPageUnrebound = false
             if walk.isAtTopOfPage {
                 // At the very first message no page comes; cap the wait so a
                 // short chat doesn't stall for 10 s before trying Up.
                 let fetched = min(deadline, clock() + 4)
+                var rebound = false
                 while clock() < fetched {
                     try frontmost()
                     if let same = focusedNode(), walk.rebind(focusReading(same)) {
                         previous = same
+                        if same.id == "chat_bubble_item_view" { lastBubble = same }
                         rebuilds += 1
+                        rebound = true
                         activeWalk = (walk.current, previous.element, count, keys)
                         break
                     }
                     try pause(0.002)
                 }
+                topOfPageUnrebound = !rebound
             }
             try navigationKey(126)
             keys += 1
             activeWalk = (walk.current, previous.element, count, keys)
             // Awaits the step itself, see `WeChatFocusWalk`. The deadline only
             // bounds how long a page of history may take to come off the disk.
-            let changedDeadline = min(deadline, clock() + 10)
+            let stepBudget = (allowPartialAtStart && topOfPageUnrebound) ? 1.5 : 10.0
+            let changedDeadline = min(deadline, clock() + stepBudget)
             let countBefore = walk.current.count
             let indexBefore = walk.current.index
             var moved: WCNode?
@@ -1945,6 +1995,11 @@ final class WeChatAccessibility {
                 try pause(0.001)
             } while clock() < changedDeadline
             guard let next = moved else {
+                if topOfPageUnrebound, let startBubble = try confirmUnprobedHistoryStart() {
+                    previous = startBubble
+                    batch = WeChatBatchRange(count: count, reachedStart: true)
+                    break
+                }
                 var detail = walkSnapshot((walk.current, previous.element, count, keys))
                 detail["kind"] = "keyboard-stalled"
                 steps.append(detail)
@@ -1962,6 +2017,7 @@ final class WeChatAccessibility {
             if next.id == "chat_bubble_item_view" {
                 guard next.role == "AXCheckBox", !next.selected else { throw WeChatAutomationError.selection }
                 count += 1
+                lastBubble = next
                 batch = try endpoint(next, in: children)
             } else {
                 guard next.role == "AXStaticText" else { throw WeChatAutomationError.selection }
@@ -2186,7 +2242,7 @@ final class WeChatAccessibility {
         return .resume(try checkpoint(WeChatViewport(rows: page.data, anchorIndex: endpoint), page: page, keyboardOrdinal: 0), ordinal: 1)
     }
 
-    private func selectBatch(limit requested: Int, start: SelectionStart, latestPage: Page?, oldest: WeChatHistoryStart?) throws -> Selection {
+    private func selectBatch(limit requested: Int, start: SelectionStart, latestPage: Page?, oldest: WeChatHistoryStart?, allowPartialAtStart: Bool = false) throws -> Selection {
         phase = "select-anchor"
         let anchorIndex: Int, anchorPage: Page
         var resumedFromKeyboard = false
@@ -2231,7 +2287,7 @@ final class WeChatAccessibility {
                                   "topY": page.rows.first?.rect.minY ?? -1, "topHeight": page.rows.first?.rect.height ?? -1])
                     throw error
                 }
-                let topInset: CGFloat = oldest == nil ? 4 : 0
+                let topInset: CGFloat = (oldest != nil || allowPartialAtStart) ? 0 : 4
                 if let index = tracked.index(of: ordinal) {
                     let row = page.rows[index]
                     if WeChatRowReach.of(row: row.rect, in: page.list.rect, inset: topInset) == .reachable {
@@ -2307,7 +2363,8 @@ final class WeChatAccessibility {
             limit: requested,
             endpointFocus: resumedFromKeyboard && !viaNeighbour,
             anchorFillsScreen: anchorFillsScreen && !viaNeighbour,
-            oldest: oldest
+            oldest: oldest,
+            allowPartialAtStart: allowPartialAtStart
         ) {
             page = arrived; tracked = positioned; batch = actual; usedKeyboard = true
             if batch.count == 1 { return Selection(range: batch, checkpoint: try checkpoint(tracked, page: page)) }
@@ -2907,6 +2964,7 @@ final class WeChatAccessibility {
         failureContext = [:]
         lastClick = nil
         activeWalk = nil
+        prefetchExhausted = false
         notedListCovers.removeAll()
         // Written out here, where what ended the run is known. A report used
         // to say 「failed」 and a stage, and leave the error itself to guess.
@@ -2957,11 +3015,12 @@ final class WeChatAccessibility {
             latestPage = try returnToLatest(from: stablePage(), requireEnd: true)
         } else if range.unit == .sinceLast {
             // What is new is usually little, and the whole history may be
-            // years: load some of it, and the walk fetches more if it must. A
-            // chat that has no more than that may start inside a batch, and
-            // there its start is quickly found.
+            // years: load some of it, and the walk fetches more if it must.
+            // Whenever prefetch already reached the top of local history (even
+            // past `recentSlots`), confirm `oldest` up front so the final batch
+            // ends cleanly on the first bubble.
             let recent = try prefetchHistory(target: Self.recentSlots)
-            if prefetchLoaded < Self.recentSlots {
+            if prefetchExhausted || prefetchLoaded < Self.recentSlots {
                 oldest = try findHistoryStart()
                 latestPage = try returnToLatest(from: stablePage(), requireEnd: true)
             } else { oldest = nil; latestPage = recent }
@@ -2993,7 +3052,8 @@ final class WeChatAccessibility {
             try verifyChat()
             let limit = min(100, wanted - selectedCount)
             progress(L10n.format("正在选择并导出消息 · 已完成约 %d 条", count))
-            let selection = try selectBatch(limit: limit, start: start, latestPage: selectedCount == 0 ? latestPage : nil, oldest: oldest)
+            let selection = try selectBatch(limit: limit, start: start, latestPage: selectedCount == 0 ? latestPage : nil,
+                                            oldest: oldest, allowPartialAtStart: range.unit == .sinceLast && oldest == nil)
             let selected = selection.range
             let directory = try nativeExport(ready: ready, shelfExtension: shelfExtension)
             start = .resume(selection.checkpoint, ordinal: selected.count)
@@ -3015,17 +3075,20 @@ final class WeChatAccessibility {
             if try enough?(directory) == true { break }
             if selected.reachedStart {
                 // The native share may already have left multi-select. Confirm
-                // the oldest row once more without the sender prefix. Every
-                // batch is exported by now, and the last one ended on that
-                // row: a check that cannot be repeated is something to tell
-                // the user, not a reason to withhold the files.
-                do {
-                    if ownsSelection { try restoreSelection() }
-                    startRechecked = try findHistoryStart() == oldest
+                // the oldest row once more without the sender prefix when
+                // `oldest` was probed up front. Every batch is exported by now,
+                // and the last one ended on that row: a check that cannot be
+                // repeated is something to tell the user, not a reason to
+                // withhold the files.
+                if let oldest {
+                    do {
+                        if ownsSelection { try restoreSelection() }
+                        startRechecked = try findHistoryStart() == oldest
+                    }
+                    catch is CancellationError { throw CancellationError() }
+                    catch { startRechecked = false }
+                    if !startRechecked { steps.append(["kind": "history-start-recheck-failed", "phase": phase]) }
                 }
-                catch is CancellationError { throw CancellationError() }
-                catch { startRechecked = false }
-                if !startRechecked { steps.append(["kind": "history-start-recheck-failed", "phase": phase]) }
                 break
             }
             if !newest.isEmpty {

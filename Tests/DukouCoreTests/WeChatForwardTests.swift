@@ -709,9 +709,16 @@ extension WeChatForwardTests {
     /// Unread, every message of an English export went undated into one block.
     func testTranscriptOfAnEnglishWeChatIsRead() throws {
         let zone = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
-        let english = try WeChatTranscriptRecord.parse("·Ann\n2026-9-8 09:10\nhi\n\n·Me\n2026-12-26 21:05\n2026-1-1 10:00\n", timeZone: zone)
-        let chinese = try WeChatTranscriptRecord.parse("·Ann\n2026年9月8日 09:10\nhi\n\n·Me\n2026年12月26日 21:05\n2026-1-1 10:00\n", timeZone: zone)
+        let english = try WeChatTranscriptRecord.parse(
+            "\u{feff}·Ann\r\n2026-9-8 09:10\r\nhi\r\n\r\n·Me\r\n2026-12-31 23:59\r\n2026-1-1 10:00\r\n\r\n·Ann\r\n2027-1-2 00:05\r\nhappy new year\r\n",
+            timeZone: zone
+        )
+        let chinese = try WeChatTranscriptRecord.parse(
+            "·Ann\n2026年9月8日 09:10\nhi\n\n·Me\n2026年12月31日 23:59\n2026-1-1 10:00\n\n·Ann\n2027年1月2日 00:05\nhappy new year\n",
+            timeZone: zone
+        )
         XCTAssertEqual(english, chinese)
-        XCTAssertEqual(english.map(\.text), ["hi", "2026-1-1 10:00"])
+        XCTAssertEqual(english.map(\.text), ["hi", "2026-1-1 10:00", "happy new year"])
+        XCTAssertTrue(english[1].date < english[2].date, "Year rollover 2026-12-31 -> 2027-1-2 orders chronologically")
     }
 }

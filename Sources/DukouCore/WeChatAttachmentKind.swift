@@ -24,6 +24,19 @@ enum WeChatAttachmentKind {
         return (candidates[0], marked)
     }
 
+    /// If `line` starts with a known WeChat attachment marker (`[Photo]`,
+    /// `[图片]`, `[文件]`, etc.) followed by end-of-line or whitespace, returns
+    /// that marker token (`"[Photo]"`), leaving non-attachment bracketed text
+    /// like `[捂脸] 今天太忙了` or `[1] 方案A` nil.
+    static func normalizedMarkerPrefix(in line: String) -> String? {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard trimmed.hasPrefix("["), let close = trimmed.firstIndex(of: "]"),
+              markers[trimmed[...close].lowercased()] != nil else { return nil }
+        let rest = trimmed[trimmed.index(after: close)...]
+        guard rest.isEmpty || rest.first == " " || rest.first == "\t" else { return nil }
+        return String(trimmed[...close])
+    }
+
     /// For a file no marker names.
     static func of(path: String) -> Self {
         switch (path as NSString).pathExtension.lowercased() {
@@ -33,12 +46,12 @@ enum WeChatAttachmentKind {
         }
     }
 
-    /// The attachment markers WeChat 4.1.13 writes in Simplified, Traditional
-    /// and English, matched as a whole token so `[视频号]` is not `[视频]`.
+    /// The attachment markers WeChat 4.1.13–4.2.2 writes in Simplified,
+    /// Traditional and English, matched as a whole token so `[视频号]` is not `[视频]`.
     private static let markers: [String: Self] = {
         let groups: [(Self, [String])] = [
             (.image, ["图片", "圖片", "photo", "image"]),
-            (.video, ["视频", "小视频", "影片", "微影片", "video"]),
+            (.video, ["视频", "小视频", "影片", "微影片", "video", "sight"]),
             (.other, ["文件", "檔案", "file", "语音", "語音", "录音", "錄音", "音频", "音訊", "voice", "audio", "recording",
                       "表情", "动画表情", "動態貼圖", "sticker"]),
         ]

@@ -51,7 +51,8 @@ struct WeChatPane: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         } else if forward.draft.range.unit == .sinceLast {
                             Text(noteMessage)
-                                .font(Typo.paneCaption).foregroundStyle(forward.note == nil ? Theme.warning : Theme.inkSecondary)
+                                .font(Typo.paneCaption)
+                                .foregroundStyle((!forward.draft.savesMarkdown || forward.note == nil) ? Theme.warning : Theme.inkSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .accessibilityIdentifier("wechat.note")
                         } else {
@@ -181,7 +182,7 @@ struct WeChatPane: View {
                             }.buttonStyle(PlainPressButtonStyle(staticFeedback: true))
                             Button(L10n.text("再次执行")) { forward.start(preset) }.buttonStyle(SettingsActionButtonStyle())
                                 .fixedSize()
-                                .disabled(!preset.range.isAvailableForAutomation || (preset.requiresFolder && preset.destinationFolder == nil))
+                                .disabled(!preset.range.isAvailableForAutomation || (preset.requiresFolder && preset.destinationFolder == nil) || (preset.range.unit == .sinceLast && !preset.savesMarkdown))
                             Button { forward.forget(preset) } label: { Image(systemName: "xmark") }
                                 .buttonStyle(IconButtonStyle(size: SettingsControlMetrics.height, staticFeedback: true)).help(L10n.text("忘记这个群聊"))
                                 .accessibilityLabel(Text(L10n.text("忘记这个群聊")))
@@ -192,6 +193,9 @@ struct WeChatPane: View {
         }
         .onAppear { forward.refreshApplications() }
         .task(id: [forward.draft.chat, forward.draft.destinationFolder?.path ?? "", forward.draft.range.unit.rawValue]) { await forward.findNote() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await forward.findNote() }
+        }
     }
 
     private var noteMessage: String {

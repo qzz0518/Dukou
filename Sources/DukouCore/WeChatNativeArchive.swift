@@ -22,6 +22,8 @@ public enum WeChatNativeArchive {
         public var end: Date? { records?.map(\.date).max() }
     }
 
+    private static let nativeTranscriptNames: Set<String> = ["聊天记录.txt", "Chat History.txt", "聊天記錄.txt"]
+
     /// Metadata is optional. A new text format can still be named and merged,
     /// and its original bytes remain available alongside the combined text.
     public static func transcript(_ data: Data, checkCancellation: () throws -> Void = {}) throws -> Transcript? {
@@ -37,7 +39,8 @@ public enum WeChatNativeArchive {
             guard let text = String(data: body, encoding: .utf8) else { continue }
             candidates.append(Transcript(path: entry.name, body: text, records: try? WeChatTranscriptRecord.parse(text)))
         }
-        if let native = candidates.first(where: { ($0.path as NSString).lastPathComponent == "聊天记录.txt" }) { return native }
+        if let root = candidates.first(where: { nativeTranscriptNames.contains($0.path) }) { return root }
+        if let named = candidates.first(where: { nativeTranscriptNames.contains(($0.path as NSString).lastPathComponent) }) { return named }
         return candidates.max { ($0.records?.count ?? 0) < ($1.records?.count ?? 0) }
     }
 

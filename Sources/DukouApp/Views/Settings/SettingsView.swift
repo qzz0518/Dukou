@@ -163,7 +163,7 @@ struct SettingsView: View {
         switch router.tab {
         case .wechat:
             QuickForwardFooter(
-                isBusy: wechat.isBusy, canRun: wechat.canRun,
+                isBusy: wechat.isBusy, canRun: wechat.canStartFromForm,
                 savesToFolder: wechat.draft.requiresFolder || wechat.draft.destinationFolder != nil,
                 status: wechat.status, error: wechat.error, elapsedSeconds: wechat.elapsedSeconds,
                 identifierPrefix: "wechat", onStart: { wechat.start() }, onCancel: { wechat.cancel() },

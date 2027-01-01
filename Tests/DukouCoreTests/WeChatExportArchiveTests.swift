@@ -456,7 +456,11 @@ final class WeChatExportArchiveTests: XCTestCase {
 
     /// WeChat names a photo anew in each export, and nicknames change.
     func testTheEndIsFoundUnderOtherFileNames() throws {
-        XCTAssertEqual(try saved([export(0..<30)]).update(with: [export(5..<32, photo: "other")]), 2)
+        let note = try saved([export(0..<30)])
+        let renamedSenders = (5..<32).map { entry($0, photo: "other").replacingOccurrences(of: "·甲", with: "·Alice") }.joined(separator: "\n")
+        let files = [("Chat History.txt", Data(renamedSenders.utf8))]
+            + (5..<32).filter { $0 % 4 == 0 }.map { ("media/other\($0).jpg", Data([UInt8($0)])) }
+        XCTAssertEqual(try note.update(with: [try batch(files)]), 2)
     }
 
     func testAMessageTakenBackSinceDoesNotHideTheEnd() throws {
@@ -484,6 +488,218 @@ final class WeChatExportArchiveTests: XCTestCase {
         try FileManager.default.moveItem(at: note.folder, to: renamed)
         try FileManager.default.moveItem(at: renamed.appendingPathComponent("聊天记录.md"), to: renamed.appendingPathComponent("Friends.md"))
         XCTAssertEqual(WeChatNote.latest(chat: "Test", in: renamed.deletingLastPathComponent())?.file.lastPathComponent, "Friends.md")
+    }
+
+    func testObsidianReformattedYAMLAndCRLFFrontMatterAreFoundAndUpdated() throws {
+        let initial = try saved([export(0..<25)])
+        let raw = try text(initial)
+            .replacingOccurrences(of: "chat: \"Test\"", with: "tags:\n  - wechat\nchat: Test")
+            .replacingOccurrences(of: "source: WeChat", with: "source: 'WeChat'")
+            .replacingOccurrences(of: "\n", with: "\r\n")
+        try Data(("\u{feff}" + raw).utf8).write(to: initial.file)
+
+        let rediscovered = try XCTUnwrap(WeChatNote.latest(chat: "Test", in: initial.folder))
+        XCTAssertEqual(rediscovered.messages, 25)
+        XCTAssertEqual(try rediscovered.update(with: [export(5..<28)]), 3)
+        let updated = try text(rediscovered)
+        XCTAssertTrue(updated.contains("messages: 28"))
+        XCTAssertTrue(updated.contains("tags:\n  - wechat"))
+        XCTAssertTrue(updated.contains("message 27"))
+
+        // Escaped quotes/backslashes round-trip through double- and single-quoted YAML too.
+        XCTAssertEqual(WeChatNote.unquotedYAML(WeChatMarkdown.quoted("Product \"A\\B\"")), "Product \"A\\B\"")
+        XCTAssertEqual(WeChatNote.unquotedYAML("'Ann''s Chat'"), "Ann's Chat")
+    }
+
+    func testBracketedEmojiAndListLinesAreNotCollapsedInMarks() throws {
+        let base = (0..<19).map { entry($0) }.joined(separator: "\n")
+        let export1 = try batch([("Chat History.txt", Data((base + "\n·甲\n2026-9-10 09:00\n[捂脸] 今天太忙了\n[1] 方案A\n").utf8))])
+        let note = try saved([export1])
+
+        // Recalled and replaced in the same minute with different text after `[捂脸]` / `[1]`.
+        let replaced = try WeChatTranscriptRecord.parse(base + "\n·甲\n2026-9-10 09:00\n[捂脸] 刚刚发错了\n[1] 方案B\n")
+        XCTAssertEqual(note.covered(in: replaced), 19, "Non-attachment bracket prefixes must keep their text distinct")
+
+        // Real attachment markers still ignore regenerated filenames (both same sender and renamed sender).
+        let photoNote = try saved([try batch([("Chat History.txt", Data((base + "\n·甲\n2026-9-10 09:00\n[Sight] Weixin video_1.mp4\n").utf8))])])
+        let renamedSight = try WeChatTranscriptRecord.parse(base + "\n·甲\n2026-9-10 09:00\n[Sight] Weixin video_999.mp4\n")
+        XCTAssertEqual(photoNote.covered(in: renamedSight), 20)
+        let renamedNicknameSight = try WeChatTranscriptRecord.parse(
+            (base + "\n·甲\n2026-9-10 09:00\n[Sight] Weixin video_999.mp4\n").replacingOccurrences(of: "·甲", with: "·Alice")
+        )
+        XCTAssertEqual(photoNote.covered(in: renamedNicknameSight), 20)
+    }
+
+    func testRecalledAndReplacedMessageInSameMinuteDoesNotSwallowNewMessage() throws {
+        let prefix = (0..<20).map { entry($0) }.joined(separator: "\n")
+        // Two trailing messages at 2026-9-10 10:05 that will both be recalled.
+        let beforeRecall = prefix
+            + "\n·甲\n2026-9-10 10:05\nok\n"
+            + "\n·甲\n2026-9-10 10:05\nwrong draft\n"
+        let note = try saved([try batch([("Chat History.txt", Data(beforeRecall.utf8))])])
+
+        // Both trailing messages were recalled, and someone sent a brand-new "ok" in the same minute 10:05.
+        let afterRecallAndReply = try WeChatTranscriptRecord.parse(
+            prefix + "\n·乙\n2026-9-10 10:05\nok\n\n·乙\n2026-9-10 10:06\nfollow-up\n"
+        )
+        XCTAssertEqual(note.covered(in: afterRecallAndReply), 20, "The recalled pivot message must not swallow a new same-minute reply")
+    }
+
+    func testSupplementalAttachmentsStayInBoundaryBatch() throws {
+        let note = try saved([export(0..<25)])
+        let boundaryTranscript = (5..<28).map { entry($0) }.joined(separator: "\n")
+        var files: [(String, Data)] = [
+            ("Chat History.txt", Data(boundaryTranscript.utf8)),
+            ("cards/contact.vcf", Data("BEGIN:VCARD".utf8)),
+        ]
+        for n in (5..<28) where n % 4 == 0 {
+            files.append(("media/p\(n).jpg", Data([UInt8(n)])))
+        }
+        let boundaryBatch = try batch(files)
+        XCTAssertEqual(try note.update(with: [boundaryBatch]), 3)
+        // Old photos (8, 12, 16, 20, 24) are dropped, while new photo p24 is old (<25) so media/ is cleaned up,
+        // and the supplemental contact.vcf card is preserved and listed in 其他附件.
+        XCTAssertTrue(FileManager.default.fileExists(atPath: note.folder.appendingPathComponent("batches/0002/cards/contact.vcf").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: note.folder.appendingPathComponent("batches/0002/media").path))
+        let rendered = try text(note)
+        XCTAssertTrue(rendered.contains("## 第 2 批 · 其他附件"))
+        XCTAssertTrue(rendered.contains("[contact.vcf](batches/0002/cards/contact.vcf)"))
+    }
+
+    func testSmallLatestBatchBorrowsMarksFromEarlierBatches() throws {
+        // Initial export whose newest batch only has 3 parsed messages while batch 1 has 25.
+        let note = try saved([export(0..<25), export(25..<28)])
+        XCTAssertEqual(note.known.count, 20, "Borrows 17 preceding marks from batch 0001 to complete a 20-message anchor")
+        XCTAssertEqual(try note.update(with: [export(8..<31)]), 3)
+        XCTAssertTrue(try text(note).contains("message 30"))
+
+        // Overlapping short-chat incremental batches must not duplicate marks when borrowing.
+        let shortInitial = try saved([export(0..<8)])
+        XCTAssertEqual(try shortInitial.update(with: [export(0..<11)]), 3)
+        let shortReloaded = try XCTUnwrap(WeChatNote.latest(chat: "Test", in: shortInitial.folder))
+        XCTAssertEqual(shortReloaded.known.count, 11)
+        XCTAssertEqual(try shortReloaded.update(with: [export(0..<13)]), 2)
+    }
+
+    func testUserTrailingHeadingPreservesDateHeadingOnSameDayAppend() throws {
+        // Messages 0..<24 end at n=23 -> day = 23/3 + 1 = 8 (2026-09-08, 2 items on day 8: n=21, 22, 23 is all 3).
+        // Use 0..<23 so n=23 (also 2026-09-08) arrives on the exact same calendar day!
+        let note = try saved([export(0..<23)])
+        let withSummary = try text(note) + "\n## Summary\n\n- Keep my summary intact\n"
+        try Data(withSummary.utf8).write(to: note.file)
+
+        // n=23 is still on 2026-09-08 (23 / 3 + 1 == 8).
+        XCTAssertEqual(try note.update(with: [export(3..<25)]), 2)
+        let updated = try text(note)
+        let summaryRange = try XCTUnwrap(updated.range(of: "## Summary\n\n- Keep my summary intact"))
+        let afterSummary = String(updated[summaryRange.upperBound...])
+        XCTAssertTrue(afterSummary.contains("## 2026-09-08"), "Same-day messages appended after a user heading must re-open their date heading")
+        XCTAssertTrue(afterSummary.contains("message 23"))
+    }
+
+    func testRootEnglishAndTraditionalTranscriptsTakePriorityOverAttachedTextFiles() throws {
+        let attachedFake = (0..<10).map { "·Other\n2026年9月1日 09:0\($0)\nattached \($0)\n" }.joined(separator: "\n")
+        let rootEnglish = "·Ann\n2026-12-31 23:58\nHappy New Year\n\n·Bob\n2027-1-1 00:02\n2027!\n"
+        let englishZip = zip([
+            ("Images, videos, and files in chat history/聊天记录.txt", Data(attachedFake.utf8), 0o100600),
+            ("Chat History.txt", Data(rootEnglish.utf8), 0o100600),
+        ])
+        let parsedEnglish = try XCTUnwrap(WeChatNativeArchive.transcript(englishZip))
+        XCTAssertEqual(parsedEnglish.path, "Chat History.txt")
+        XCTAssertEqual(parsedEnglish.records?.count, 2)
+
+        let traditionalZip = zip([
+            ("聊天記錄內的圖片、影片和檔案/notes.txt", Data(attachedFake.utf8), 0o100600),
+            ("聊天記錄.txt", Data("·甲\n2027年1月2日 08:05\n早安\n".utf8), 0o100600),
+        ])
+        let parsedTraditional = try XCTUnwrap(WeChatNativeArchive.transcript(traditionalZip))
+        XCTAssertEqual(parsedTraditional.path, "聊天記錄.txt")
+        XCTAssertEqual(parsedTraditional.records?.count, 1)
+    }
+
+    func testSelfSenderIsBackfilledWhenUserFirstSpeaksInIncrementalUpdate() throws {
+        let initialText = (0..<20).map { "·Ann\n2026-9-1 09:\(String(format: "%02d", $0))\nhello \($0)\n" }.joined(separator: "\n")
+        let note = try saved([try batch([("Chat History.txt", Data(initialText.utf8))])])
+        XCTAssertTrue(note.needsSelfSender)
+
+        let nextText = initialText + "\n·Me\n2026-9-1 09:25\nmy first reply\n"
+        XCTAssertEqual(try note.update(with: [try batch([("Chat History.txt", Data(nextText.utf8))])], selfSender: "Me"), 1)
+        XCTAssertFalse(note.needsSelfSender)
+        let payload = try previewDocument(in: note.folder)
+        XCTAssertEqual(payload["defaultSelfSender"] as? String, "Me")
+    }
+
+    func testSmallOverlappingBatchesSurviveNicknameChangeOnSubsequentUpdates() throws {
+        // Case A: Short < 20-message chat (`0..<10` with `·甲`), then Update 1 (`0..<14` with `·Alice`) creates `batches/0002`.
+        let initial = try saved([export(0..<10)])
+        let update1Text = (0..<14).map { entry($0, photo: "u1").replacingOccurrences(of: "·甲", with: "·Alice") }.joined(separator: "\n")
+        let update1Files = [("Chat History.txt", Data(update1Text.utf8))]
+            + (0..<14).filter { $0 % 4 == 0 }.map { ("media/u1\($0).jpg", Data([UInt8($0)])) }
+        XCTAssertEqual(try initial.update(with: [try batch(update1Files)]), 4)
+
+        // Reload note: `collectKnownMarks` must deduplicate `0001` (`·甲`) and `0002` (`·Alice`) into 14 marks (not 20 duplicated marks).
+        let reloaded = try XCTUnwrap(WeChatNote.latest(chat: "Test", in: initial.folder))
+        XCTAssertEqual(reloaded.known.count, 14)
+
+        // Update 2 (`0..<17` with `·Alice`) must add only the 3 genuinely new messages (`14..<17`), zero duplicates.
+        let update2Text = (0..<17).map { entry($0, photo: "u2").replacingOccurrences(of: "·甲", with: "·Alice") }.joined(separator: "\n")
+        let update2Files = [("Chat History.txt", Data(update2Text.utf8))]
+            + (0..<17).filter { $0 % 4 == 0 }.map { ("media/u2\($0).jpg", Data([UInt8($0)])) }
+        XCTAssertEqual(try reloaded.update(with: [try batch(update2Files)]), 3)
+        let finalNote = try XCTUnwrap(WeChatNote.latest(chat: "Test", in: initial.folder))
+        XCTAssertEqual(finalNote.messages, 17)
+        let plain = try text(finalNote, "聊天记录.txt")
+        for n in [11, 13, 14, 15] {
+            XCTAssertEqual(plain.components(separatedBy: "message \(n)\n").count, 2, "message \(n) appears once")
+        }
+
+        // Case B: Partial overlap across `0001` (`0..<12` with `·甲`) and `0002` (`4..<16` with `·Alice`) borrows only `0..<4`.
+        let partial2Text = (4..<16).map { entry($0, photo: "p2").replacingOccurrences(of: "·甲", with: "·Alice") }.joined(separator: "\n")
+        let partial2Files = [("Chat History.txt", Data(partial2Text.utf8))]
+            + (4..<16).filter { $0 % 4 == 0 }.map { ("media/p2\($0).jpg", Data([UInt8($0)])) }
+        let partialNote = try saved([export(0..<12), try batch(partial2Files)])
+        XCTAssertEqual(partialNote.known.count, 16)
+    }
+
+    func testSmallOverlappingBatchesSurviveRecallOnSubsequentUpdates() throws {
+        // Initial < 20-message note (`0..<15`).
+        let initial = try saved([export(0..<15)])
+        // Message 13 is recalled before Update 1 (`[0..12, 14, 15, 16]` = 16 messages < 20).
+        let indices1 = Array(0..<13) + [14, 15, 16]
+        let update1Files = [("Chat History.txt", Data(indices1.map { entry($0, photo: "r1") }.joined(separator: "\n").utf8))]
+            + indices1.filter { $0 % 4 == 0 }.map { ("media/r1\($0).jpg", Data([UInt8($0)])) }
+        XCTAssertEqual(try initial.update(with: [try batch(update1Files)]), 2)
+
+        // Reload note: `collectKnownMarks` must NOT resurrect recalled message 13 from `0001`.
+        let reloaded = try XCTUnwrap(WeChatNote.latest(chat: "Test", in: initial.folder))
+        XCTAssertEqual(reloaded.known.count, 16)
+
+        // Update 2 (`[0..12, 14..18]`) must succeed cleanly and add 2 messages (`17, 18`).
+        let indices2 = Array(0..<13) + Array(14..<19)
+        let update2Files = [("Chat History.txt", Data(indices2.map { entry($0, photo: "r2") }.joined(separator: "\n").utf8))]
+            + indices2.filter { $0 % 4 == 0 }.map { ("media/r2\($0).jpg", Data([UInt8($0)])) }
+        XCTAssertEqual(try reloaded.update(with: [try batch(update2Files)]), 2)
+    }
+
+    func testTailSpeakerNicknameChangeAfterTwentyUnchangedMessagesIsNotDuplicated() throws {
+        // 22 messages by `·乙` followed by 3 trailing messages by `·甲`.
+        let unchangedHead = (0..<22).map { n in
+            "·乙\n2026-9-\(n / 3 + 1) 0\(n % 3 + 1):00\nhead \(n)\n"
+        }.joined(separator: "\n")
+        let tailOriginal = (22..<25).map { n in
+            "·甲\n2026-9-\(n / 3 + 1) 0\(n % 3 + 1):00\ntail \(n)\n"
+        }.joined(separator: "\n")
+        let note = try saved([try batch([("Chat History.txt", Data((unchangedHead + "\n" + tailOriginal).utf8))])])
+
+        // `甲` renames to `Alice`, and 2 new messages (`25, 26`) arrive.
+        let tailRenamed = (22..<25).map { n in
+            "·Alice\n2026-9-\(n / 3 + 1) 0\(n % 3 + 1):00\ntail \(n)\n"
+        }.joined(separator: "\n")
+        let fresh = (25..<27).map { n in
+            "·Alice\n2026-9-\(n / 3 + 1) 0\(n % 3 + 1):00\nfresh \(n)\n"
+        }.joined(separator: "\n")
+        let nextBatch = try batch([("Chat History.txt", Data((unchangedHead + "\n" + tailRenamed + "\n" + fresh).utf8))])
+        XCTAssertEqual(try note.update(with: [nextBatch]), 2, "Renamed tail speaker's 3 old messages must not be duplicated")
     }
 
     private func batch(_ files: [(String, Data)]) throws -> ReadyBatch {
