@@ -151,14 +151,26 @@ html[data-lang="en"] [lang="zh-Hans"].i18n { display: none; }
 <main>
 <h1 class="i18n title" lang="zh-Hans">版本历史</h1><h1 class="i18n title" lang="en">Version History</h1>
 <p class="i18n intro" lang="zh-Hans">Dukou 每个版本的变化。</p><p class="i18n intro" lang="en">What changed in each version of Dukou.</p>
+<article class="release" id="v0.1.26">
+<div class="i18n" lang="en">
+<div class="heading"><h2 class="version"><a href="#v0.1.26">Version 0.1.26</a></h2><span class="current">Current Version</span></div>
+<p class="meta">Build 28 · <time datetime="2027-01-03">January 3, 2027</time></p>
+<section class="improved"><h3><span class="tag">Improvements</span></h3><ul><li>Around <strong>3× faster</strong> keyboard message selection and resume positioning in long chats with thousands of loaded messages: focus checks, all-history start-boundary checks, and resume sub-element polls now inspect small <code>AXChildren</code> slices instead of copying the entire message list on every key press (<a href="https://github.com/qzz0518/Dukou/pull/26">#26</a>).</li></ul></section><section class="other"><h3><span class="tag">Thanks</span></h3><p>Special thanks to <a href="https://github.com/MrReasonable">@MrReasonable</a> for contributing <a href="https://github.com/qzz0518/Dukou/pull/26">#26</a>!</p></section>
+</div>
+<div class="i18n" lang="zh-Hans">
+<div class="heading"><h2 class="version"><a href="#v0.1.26">Version 0.1.26</a></h2><span class="current">当前版本</span></div>
+<p class="meta">Build 28 · <time datetime="2027-01-03">2027年1月3日</time></p>
+<section class="improved"><h3><span class="tag">改进</span></h3><ul><li>已加载数千条历史记录的长聊天中，键盘消息多选与断点续传定位提速约 <strong>3 倍</strong>：按键前的焦点校验、「全部本机消息」起点边界判断及续传子控件轮询均改为按需读取极小段 <code>AXChildren</code> 切片，不再在每次按键时复制整张消息列表（<a href="https://github.com/qzz0518/Dukou/pull/26">#26</a>）。</li></ul></section><section class="other"><h3><span class="tag">致谢</span></h3><p>特别感谢 <a href="https://github.com/MrReasonable">@MrReasonable</a> 贡献 <a href="https://github.com/qzz0518/Dukou/pull/26">#26</a>！</p></section>
+</div>
+</article>
 <article class="release" id="v0.1.25">
 <div class="i18n" lang="en">
-<div class="heading"><h2 class="version"><a href="#v0.1.25">Version 0.1.25</a></h2><span class="current">Current Version</span></div>
+<div class="heading"><h2 class="version"><a href="#v0.1.25">Version 0.1.25</a></h2></div>
 <p class="meta">Build 27 · <time datetime="2027-01-02">January 2, 2027</time></p>
 <section class="new"><h3><span class="tag">New</span></h3><ul><li><strong>New since last</strong> (<code>上次之后</code>) range in Quick WeChat Forward: finds a chat’s existing exported Markdown note in the chosen folder (even after moving or renaming it), exports backwards only as far as where that note ended, and appends new messages and attachments in place while preserving your inline edits, Obsidian front-matter properties, supplemental attachments, plain-text transcript, and HTML preview (<a href="https://github.com/qzz0518/Dukou/issues/24">#24</a>, <a href="https://github.com/qzz0518/Dukou/pull/25">#25</a>).</li></ul></section><section class="fixed"><h3><span class="tag">Fixes</span></h3><ul><li>Parse message timestamps from English WeChat exports (<code>yyyy-M-d HH:mm</code> in <code>Chat History.txt</code>) and prioritize native root transcripts across Simplified Chinese, Traditional Chinese, and English so Markdown notes, HTML previews, and message counts work properly when WeChat runs in English (<a href="https://github.com/qzz0518/Dukou/pull/25">#25</a>).</li></ul></section><section class="other"><h3><span class="tag">Thanks</span></h3><p>Special thanks to <a href="https://github.com/MrReasonable">@MrReasonable</a> for proposing <a href="https://github.com/qzz0518/Dukou/issues/24">#24</a> and contributing <a href="https://github.com/qzz0518/Dukou/pull/25">#25</a>!</p></section>
 </div>
 <div class="i18n" lang="zh-Hans">
-<div class="heading"><h2 class="version"><a href="#v0.1.25">Version 0.1.25</a></h2><span class="current">当前版本</span></div>
+<div class="heading"><h2 class="version"><a href="#v0.1.25">Version 0.1.25</a></h2></div>
 <p class="meta">Build 27 · <time datetime="2027-01-02">2027年1月2日</time></p>
 <section class="new"><h3><span class="tag">新功能</span></h3><ul><li>快捷微信转发新增「上次之后」增量导出范围：在所选文件夹中自动定位该聊天已有的 Markdown 笔记（支持移动或重命名后的笔记目录），仅从最新消息往回导出到上次结束处，并将新消息与附件原地追加到笔记末尾，完整保留你在笔记中的编辑、Obsidian 属性字段、补充附件、纯文本记录与 HTML 预览（<a href="https://github.com/qzz0518/Dukou/issues/24">#24</a>、<a href="https://github.com/qzz0518/Dukou/pull/25">#25</a>）。</li></ul></section><section class="fixed"><h3><span class="tag">修复</span></h3><ul><li>支持解析英文版微信导出聊天记录中的消息日期（<code>Chat History.txt</code> 中的 <code>yyyy-M-d HH:mm</code>），并优先识别简繁中英文原生根目录文本记录，修复英文版微信导出的 Markdown 笔记与 HTML 预览无法按日期分段和统计条数的问题（<a href="https://github.com/qzz0518/Dukou/pull/25">#25</a>）。</li></ul></section><section class="other"><h3><span class="tag">致谢</span></h3><p>特别感谢 <a href="https://github.com/MrReasonable">@MrReasonable</a> 提出 <a href="https://github.com/qzz0518/Dukou/issues/24">#24</a> 并贡献 <a href="https://github.com/qzz0518/Dukou/pull/25">#25</a>！</p></section>
 </div>
