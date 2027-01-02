@@ -781,15 +781,28 @@ final class WeChatAccessibility {
         ]
     }
 
+    /// Whether `element` is one of the list's rows, looking where it was last
+    /// seen before looking everywhere.
+    private func holds(_ list: AXUIElement, _ element: AXUIElement, near: Int?) -> Bool {
+        var window: CFArray?
+        if let near, AXUIElementCopyAttributeValues(list, "AXChildren" as CFString, max(0, near - 2), 8, &window) == .success,
+           (window as? [AXUIElement])?.contains(where: { CFEqual($0, element) }) == true { return true }
+        return (wcAttribute(list, "AXChildren") as? [AXUIElement] ?? []).contains { CFEqual($0, element) }
+    }
+
     /// `anywhereInList` also takes focus on what a row holds: outside
     /// multi-select interactive sub-elements (sender avatar, links, quotes,
     /// buttons) take focus on the way up, parented to the list or their row
     /// without appearing in `list.AXChildren`.
-    private func navigationKey(_ code: CGKeyCode, anywhereInList: Bool = false) throws {
+    ///
+    /// `near` is the index the row in focus was last seen at. With a long
+    /// chat loaded the list has many thousand children, and copying them all
+    /// for every key was most of the time a batch took.
+    private func navigationKey(_ code: CGKeyCode, anywhereInList: Bool = false, near: Int? = nil) throws {
         try frontmost()
         guard let list = settledList, let focused = focusedNode(),
               CFEqual(focused.element, list) || (anywhereInList && isInList(focused.element, list: list))
-                || (wcAttribute(list, "AXChildren") as? [AXUIElement] ?? []).contains(where: { CFEqual($0, focused.element) }) else { throw WeChatAutomationError.focusChanged }
+                || holds(list, focused.element, near: near) else { throw WeChatAutomationError.focusChanged }
         let source = CGEventSource(stateID: .privateState)
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) else { throw AutoPaste.Failure.eventCreationFailed }
@@ -1975,7 +1988,7 @@ final class WeChatAccessibility {
                 }
                 topOfPageUnrebound = !rebound
             }
-            try navigationKey(126)
+            try navigationKey(126, near: walk.current.index)
             keys += 1
             activeWalk = (walk.current, previous.element, count, keys)
             // Awaits the step itself, see `WeChatFocusWalk`. The deadline only
