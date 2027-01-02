@@ -1498,6 +1498,16 @@ final class WeChatAccessibility {
         return Int(count)
     }
 
+    /// The first `count` rows of `list.AXChildren`, read without copying the
+    /// rest of the list. Falls back to the full attribute when a slice fails.
+    private func leadingChildren(_ list: AXUIElement, count: Int) -> [AXUIElement] {
+        guard count > 0 else { return [] }
+        var head: CFArray?
+        if AXUIElementCopyAttributeValues(list, "AXChildren" as CFString, 0, count, &head) == .success,
+           let rows = head as? [AXUIElement] { return rows }
+        return wcAttribute(list, "AXChildren") as? [AXUIElement] ?? []
+    }
+
     /// AXChildren above the viewport are virtual cells. At the top the only
     /// rows allowed before the first bubble are concrete time/notice rows.
     /// A spinner, failed read or placeholder cannot stand in for that prefix.
@@ -2025,12 +2035,14 @@ final class WeChatAccessibility {
                 }
                 throw WeChatAutomationError.historyIncomplete
             }
-            let children = oldest == nil ? [] : settledList.flatMap { wcAttribute($0, "AXChildren") as? [AXUIElement] } ?? []
             if walk.current.count > countBefore, let before = indexBefore, let after = walk.current.index, after >= before { rebuilds += 1 }
             if next.id == "chat_bubble_item_view" {
                 guard next.role == "AXCheckBox", !next.selected else { throw WeChatAutomationError.selection }
                 count += 1
                 lastBubble = next
+                let children = oldest.flatMap { oldest in
+                    settledList.map { leadingChildren($0, count: oldest.separators.count + 1) }
+                } ?? []
                 batch = try endpoint(next, in: children)
             } else {
                 guard next.role == "AXStaticText" else { throw WeChatAutomationError.selection }
@@ -2158,7 +2170,7 @@ final class WeChatAccessibility {
         // that are not in `list.AXChildren`. Pass those by while holding every
         // real list row to the same `WeChatFocusWalk` proof as `keyboardRange`.
         var walk = WeChatFocusWalk(from: startReading)
-        var lastFocused = current.element
+        var lastFocused = current
         var onSubElement = false
         var consecutiveSubElements = 0
         count(current)
@@ -2179,7 +2191,7 @@ final class WeChatAccessibility {
                     try frontmost()
                     if let same = focusedNode(), same.id != "virtual_cell", isInList(same.element, list: list), walk.rebind(focusReading(same)) {
                         current = same
-                        lastFocused = same.element
+                        lastFocused = same
                         activeWalk = (walk.current, current.element, ordinal + 1, keys)
                         break
                     }
@@ -2197,7 +2209,8 @@ final class WeChatAccessibility {
             var moved: (node: WCNode, kind: WeChatResumeWalkStep)?
             repeat {
                 try frontmost()
-                if let next = focusedNode() {
+                if let next = focusedNode(), next.id != "virtual_cell", !next.rect.isEmpty, !CFEqual(next.element, list),
+                   !CFEqual(lastFocused.element, next.element) || lastFocused.strings != next.strings {
                     let reading = focusReading(next, near: walk.current.index, previous: current.element)
                     let kind = WeChatResumeWalkStep.classifyStep(
                         walk: &walk,
@@ -2206,7 +2219,7 @@ final class WeChatAccessibility {
                         isEmptyRect: next.rect.isEmpty,
                         isList: CFEqual(next.element, list),
                         withinList: isInList(next.element, list: list),
-                        sameAsLastFocused: CFEqual(lastFocused, next.element),
+                        sameAsLastFocused: CFEqual(lastFocused.element, next.element),
                         sameAsCurrentRow: CFEqual(current.element, next.element),
                         sameRowStrings: current.strings == next.strings,
                         consecutiveSubElements: consecutiveSubElements
@@ -2229,7 +2242,7 @@ final class WeChatAccessibility {
                 throw WeChatAutomationError.historyIncomplete
             }
             guard isInList(moved.node.element, list: list) else { throw WeChatAutomationError.focusChanged }
-            lastFocused = moved.node.element
+            lastFocused = moved.node
             if moved.kind == .subElement {
                 onSubElement = true
                 consecutiveSubElements += 1
